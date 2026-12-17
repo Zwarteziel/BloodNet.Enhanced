@@ -18,10 +18,6 @@ Blaster Pro (DSP 3.02 with DMA), AdLib (Nuked-OPL3) and an MPU-401 for the
 MIDI music. SDL3 handles the window, scaling and sound, with the CRT shaders
 of DOSBox Staging 0.83.
 
-> **0.6.0 is being built on the core in parts.** The diskette version works
-> as in 0.5.0. The CD version and its subtitles follow; until then, play the
-> CD version with 0.5.0.
-
 ## Installation
 
 1. Copy `BloodNet-Enhanced.exe` into the folder of the installed game (the
@@ -47,8 +43,9 @@ bought in the 1990s or from GOG:
   needs no CD. The game shows its own text boxes, so subtitles do not apply.
 - **CD version**: needs the CD as an image file: an `.iso`, a cue sheet with
   its image (`.cue`/`.bin`), or GOG's `Bloodnet.bdn` with `Bloodnet.gog` (a raw
-  2352-byte image). It is found next to the exe, in the game folder, the folder
-  above it, or a folder `CD` one or two levels up; or set `cd_image=`.
+  2352-byte image). It is found next to the exe, in the game folder or a folder
+  inside it, the folder above it, or a folder `CD` one or two levels up; or set
+  `cd_image=`.
 - **GOG**: when the game folder has a `cloud_saves` folder, it is used the way
   GOG's DOSBox uses it: saves and changed settings go there, and files there
   are read before those of the game folder. Saves are shared with GOG's own
@@ -127,8 +124,6 @@ width; 100 is hard left/right as on an Amiga.
 
 ## Subtitles
 
-*(CD version; in 0.6.0 this follows when the CD version moves to the core.)*
-
 
 The CD version speaks its dialogue but dropped the diskette version's text
 boxes. With `subtitles=1` (`[game]`, default; Ctrl+F7) each spoken line is
@@ -158,6 +153,7 @@ All keys of the original work. Added:
 | Alt+Enter or F11 | Full screen on/off |
 | F12 | Screenshot (`bloodnetNNNN.bmp`) |
 | Ctrl+F6 | CRT shader on/off (saved) |
+| Ctrl+F7 | Subtitles on/off (CD version, saved) |
 | Ctrl+F11 / Ctrl+F12 | Slower / faster emulated PC (saved) |
 | Ctrl+F9 | Speed, frame rate and CPU speed in the picture (they are always in the title bar) |
 
@@ -168,8 +164,8 @@ Start is Enter and Back is Esc (`[gamepad]` in the ini file).
 
 ## Changes
 
-- **0.6.0**: runs on ZWZ.DOS.Enhanced.Core instead of its own emulation layer
-  (the diskette version first). AdLib is now the default music. The emulated
+- **0.6.0**: runs on ZWZ.DOS.Enhanced.Core instead of its own emulation layer.
+  The CD image is also found in a folder inside the game folder. AdLib is now the default music. The emulated
   Sound Canvas is band-limited and filtered like the real unit
   (`soundcanvas_filter=`). Gamepad support from the core. `mips=` instead of
   `cycles=`.

@@ -25,6 +25,8 @@ typedef struct BNState {
     ModPlayer *mod;
     int am_song, am_playing, am_sep, am_volume;
     double am_off_t; int am_off_mask;
+    /* the CD version: subtitles for the speech (subtitles.c) */
+    struct Subs *subs; int subtitles;
 } BNState;
 extern BNState S;
 

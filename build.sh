@@ -11,7 +11,7 @@ C=${C:-core}
 CORE_CPU=386; CORE_SOUND="mt32 sc55 mod"
 MT32=${MT32:-/opt/mt32emu-win}; XMP=${XMP:-/opt/xmp-win}
 . $C/core.sh   # CORE_INC, CORE_SRC, CORE_HEADLESS_SRC, CORE_LIBS
-GAME_SRC="src/game.c src/music.c"
+GAME_SRC="src/game.c src/music.c src/subtitles.c"
 CFLAGS="-O2 -std=gnu11 -Wall -Wno-unused-function -Wno-misleading-indentation -Wno-parentheses -Wno-format-truncation"
 mkdir -p build/win build/obj-win
 $RC -I src src/bne.rc -O coff -o build/win/bne_res.o

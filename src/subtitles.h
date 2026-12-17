@@ -11,5 +11,5 @@ void subs_speech_read(struct Machine *m, uint32_t pos, const uint8_t *buf, uint3
 void subs_tfd_read(struct Machine *m, uint32_t pos, const uint8_t *buf, uint32_t n);
 /* draws the current subtitle into a 320x200 frame (0xAABBGGRR pixels) */
 void subs_draw(struct Machine *m, uint32_t *px, int w, int h);
-void subs_debug_play(struct Machine *m, const char *name);   /* testing */
+void bn_subs_file_read(struct Machine *m, const char *path, unsigned done);
 #endif

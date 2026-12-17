@@ -13,11 +13,17 @@
 #include <strings.h>
 #include <sys/stat.h>
 #include "bn.h"
+#include "subtitles.h"
 #include "hle.h"
 #include "iso9660.h"
 #include "game.h"
 #include "host.h"
 #include "version.h"
+
+/* SDL values the profile uses (SDL_Scancode, SDL_Keymod), so that it does not
+ * need the SDL headers (the test runner has no SDL) */
+enum { SC_F7 = 64 };
+#define KMOD_CTRL 0x00C0
 
 BNState S;
 
@@ -30,7 +36,7 @@ static const char *music_names[] = {"game", "mt32", "gm", "adlib", "none", "amig
 
 static struct {
     char cd_image[1024]; int cd_drive;
-    int music, mt32_model, mt32_rev0, music_volume, amiga_sep, sc_filter;
+    int music, mt32_model, mt32_rev0, music_volume, amiga_sep, sc_filter, subtitles;
     char mt32_device[128], gm_device[128], mt32_roms[1024], sc_roms[1024], sc_model[64], amiga_dir[1024];
 } SC;
 
@@ -41,6 +47,7 @@ static void defaults(Config *c) {
     strcpy(SC.mt32_device, "emulated"); strcpy(SC.gm_device, "emulated");
     strcpy(SC.sc_model, "SC-55-v1.21");
     SC.sc_filter = 11000;
+    SC.subtitles = 1;
     SC.mt32_rev0 = 1;
     SC.music_volume = 100;
     SC.amiga_sep = 70;
@@ -66,7 +73,10 @@ static void ini_write(FILE *f, const Config *c) {
         "; above it, and a folder CD one or two levels up. The diskette version needs no CD.\n"
         "cd_image=%s\n"
         "; Drive letter of the CD (as chosen when the game was installed).\n"
-        "cd_drive=%c\n", SC.cd_image, 'A' + SC.cd_drive);
+        "cd_drive=%c\n"
+        "; CD version: the spoken lines as text, in boxes like the diskette version's.\n"
+        "; 1 = on, 0 = off (Ctrl+F7 switches and saves it here).\n"
+        "subtitles=%d\n", SC.cd_image, 'A' + SC.cd_drive, SC.subtitles);
     fprintf(f,
         "; The music the game plays:\n"
         ";   adlib = FM music (Sound Blaster)\n"
@@ -134,7 +144,8 @@ static int ini_read(Config *c, const char *k, const char *v) {
     else if (!strcasecmp(k, "music_volume")) SC.music_volume = atoi(v);
     else if (!strcasecmp(k, "amiga_music")) snprintf(SC.amiga_dir, sizeof SC.amiga_dir, "%s", v);
     else if (!strcasecmp(k, "amiga_separation")) SC.amiga_sep = atoi(v);
-    else if (!strcasecmp(k, "subtitles") || !strcasecmp(k, "mouse")) { /* 0.5.0: kept for a later version / always on */ }
+    else if (!strcasecmp(k, "subtitles")) SC.subtitles = atoi(v) != 0;
+    else if (!strcasecmp(k, "mouse")) { /* 0.5.0: always on now */ }
     else return 0;
     if (SC.cd_drive < 3 || SC.cd_drive > 25) SC.cd_drive = 3;
     if (SC.music_volume < 0) SC.music_volume = 0;
@@ -275,6 +286,15 @@ static void dos_setup(Machine *m) {
             char d[1400]; snprintf(d, sizeof d, "%s%s", m->gamedir, rel[i]);
             found = find_iso(d, iso, sizeof iso);
         }
+        /* a folder inside the game folder (e.g. CD or _CD) */
+        DIR *d = found ? NULL : opendir(m->gamedir); struct dirent *e;
+        while (d && !found && (e = readdir(d))) {
+            char sub[1400];
+            if (e->d_name[0] == '.' || !strcasecmp(e->d_name, "cloud_saves")) continue;
+            snprintf(sub, sizeof sub, "%s/%s", m->gamedir, e->d_name);
+            if (is_dir(sub)) found = find_iso(sub, iso, sizeof iso);
+        }
+        if (d) closedir(d);
         if (!found) iso[0] = 0;
     }
     if (iso[0]) machine_mount_cd(m, iso, SC.cd_drive);
@@ -295,6 +315,7 @@ static void start(Machine *m, const Config *c) {
     if (m->overlay[0]) machine_logf(m, 0, "Saves and settings go to %s (as with GOG's DOSBox)\n", m->overlay);
     if (!S.disk_version && !m->have_iso)
         host_status("The BloodNet CD image was not found: put it next to the program or set cd_image=");
+    if (!S.disk_version && m->have_iso) { S.subs = subs_create(); S.subtitles = SC.subtitles; }
     char ports[1024]; synth_list_ports(ports, sizeof ports);
     machine_logf(m, 0, "MIDI ports: %s\n", ports[0] ? ports : "(none)");
 
@@ -351,7 +372,22 @@ static void start(Machine *m, const Config *c) {
 /* ------------------------------------------------------------------ hooks */
 static void file_event(Machine *m, int kind, const char *path, unsigned requested, unsigned done) {
     (void)requested;
-    if (kind == FILE_READ) bn_file_read(m, path, done);
+    if (kind == FILE_READ) { bn_file_read(m, path, done); bn_subs_file_read(m, path, done); }
+}
+static void render_over(Machine *m, uint32_t *rgba, int w, int h) { subs_draw(m, rgba, w, h); }
+/* Ctrl+F7: subtitles on/off (CD version), saved in the ini file */
+static int key(Machine *m, int sdl, int down, int repeat, int mods) {
+    (void)m;
+    if (sdl != SC_F7 || !(mods & KMOD_CTRL)) return 0;
+    if (down && !repeat) {
+        if (!S.subs) host_status("Subtitles are for the CD version's speech");
+        else {
+            S.subtitles = SC.subtitles = !SC.subtitles;
+            host_ini_set("game", "subtitles", SC.subtitles ? "1" : "0");
+            host_status(SC.subtitles ? "Subtitles on (saved)" : "Subtitles off (saved)");
+        }
+    }
+    return 1;
 }
 static int midi_filter(Machine *m, uint8_t *msg, int len) { return bn_midi_filter(m, msg, len); }
 static void audio_mix(Machine *m, int32_t *mix, int n) { bn_audio_mix(m, mix, n); }
@@ -383,4 +419,6 @@ const GameInfo GAME = {
     .blaster = "A220 I7 D1 T4",
     .audio_mix = audio_mix,
     .midi_filter = midi_filter,
+    .render_over = render_over,
+    .key = key,
 };
