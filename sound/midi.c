@@ -5,6 +5,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <math.h>
+#ifndef M_PI
+#define M_PI 3.14159265358979323846
+#endif
 #ifdef CORE_MT32
 #include <mt32emu.h>
 #endif
@@ -31,8 +35,14 @@ struct Synth {
     /* Munt */
     mt32emu_context mt;
 #endif
-    /* SC-55: its own rate, resampled linearly */
-    int src_rate; double src_pos; short src_prev[2], src_cur[2];
+    /* SC-55: Nuked-SC55 gives twice the real unit's 32 kHz rate; resampled
+     * with a windowed-sinc low-pass at the real unit's 16 kHz limit (and below
+     * the output's own), then the analog output filter (first order, as
+     * DOSBox Staging) */
+    int src_rate; double src_pos;
+    float *sinc; int taps, phases;                  /* sinc[phase * taps + k] */
+    float hist[2][512]; int hist_n;                 /* last input frames, newest at the end */
+    double lpf_a, lpf_y[2];
     int sc55_started;
     /* the game's own */
     SynthGame game; void *game_ctx;
@@ -124,6 +134,8 @@ static int contains_ci(const char *hay, const char *needle) {
     return 0;
 }
 
+static int sc55_filter_hz = 11000;
+void synth_set_sc55_filter(int hz) { sc55_filter_hz = hz < 0 ? 0 : hz; }
 static int mt32_model_pref;   /* 0 = CM-32L if present, 1 = MT-32 */
 void synth_set_mt32_model(int mt32) { mt32_model_pref = mt32 ? 1 : 0; }
 
@@ -176,6 +188,24 @@ Synth *synth_open(int kind, const char *arg, int rate, int rev0, char *err, int 
         s->src_rate = sc55_open(arg, err, errlen);
         if (!s->src_rate) { free(s); return NULL; }
         sc55_in_use = 1;
+        {   /* kernel in input samples: cut-off just below the output's Nyquist */
+            double hz = s->src_rate / 4.0 - 1000; if (hz > 0.46 * rate - 1000) hz = 0.46 * rate - 1000;
+            double fc = hz / s->src_rate;   /* cycles per input sample */
+            int half = 64; s->taps = 2 * half; s->phases = 256;
+            s->sinc = malloc(sizeof(float) * (size_t)s->taps * (size_t)(s->phases + 1));
+            for (int ph = 0; ph <= s->phases; ph++) {
+                double frac = (double)ph / s->phases, sum = 0;
+                float *row = s->sinc + ph * s->taps;
+                for (int k = 0; k < s->taps; k++) {
+                    double x = (k - (half - 1)) - frac;          /* distance of tap k from the output point */
+                    double w = x / half; w = fabs(w) >= 1 ? 0 : 0.42 + 0.5 * cos(M_PI * w) + 0.08 * cos(2 * M_PI * w);   /* Blackman */
+                    double v = (x == 0 ? 2 * fc : sin(2 * M_PI * fc * x) / (M_PI * x)) * w;
+                    row[k] = (float)v; sum += v;
+                }
+                for (int k = 0; k < s->taps; k++) row[k] = (float)(row[k] / sum);
+            }
+            s->lpf_a = sc55_filter_hz > 0 ? 1.0 - exp(-2 * M_PI * sc55_filter_hz / rate) : 1.0;
+        }
         const char *b = strrchr(arg, '/'); const char *b2 = strrchr(arg, '\\');
         if (b2 > b) b = b2;
         snprintf(s->name, sizeof s->name, "Sound Canvas emulation (Nuked-SC55, %s)", b ? b + 1 : arg);
@@ -263,17 +293,29 @@ void synth_render(Synth *s, int32_t *mix, int n, int vol) {
 #ifdef CORE_SC55
     if (s->kind == SYNTH_SC55) {
         double step = (double)s->src_rate / s->rate;
+        int T = s->taps, half = T / 2;
         for (int i = 0; i < n; i++) {
             s->src_pos += step;
-            while (s->src_pos >= 1.0) {
+            while (s->src_pos >= 1.0) {      /* one more input frame */
+                short f[2];
                 s->src_pos -= 1.0;
-                s->src_prev[0] = s->src_cur[0]; s->src_prev[1] = s->src_cur[1];
-                sc55_render(s->src_cur, 1);
+                sc55_render(f, 1);
+                if (s->hist_n == 512) { for (int c = 0; c < 2; c++) memmove(s->hist[c], s->hist[c] + 512 - T, sizeof(float) * (size_t)T); s->hist_n = T; }
+                s->hist[0][s->hist_n] = f[0]; s->hist[1][s->hist_n] = f[1]; s->hist_n++;
             }
-            double f = s->src_pos;
-            int l = (int)(s->src_prev[0] + (s->src_cur[0] - s->src_prev[0]) * f);
-            int r = (int)(s->src_prev[1] + (s->src_cur[1] - s->src_prev[1]) * f);
-            mix[i * 2] += l * vol / 100; mix[i * 2 + 1] += r * vol / 100;
+            /* output point: src_pos input samples after the frame 'half' from the end */
+            int ph = (int)(s->src_pos * s->phases + 0.5);
+            const float *row = s->sinc + ph * T;
+            int base = s->hist_n - T;
+            double acc[2] = {0, 0};
+            if (base >= 0)
+                for (int k = 0; k < T; k++) { acc[0] += row[k] * s->hist[0][base + k]; acc[1] += row[k] * s->hist[1][base + k]; }
+            (void)half;
+            for (int c = 0; c < 2; c++) {
+                s->lpf_y[c] += s->lpf_a * (acc[c] - s->lpf_y[c]);
+                double v = s->lpf_y[c];
+                mix[i * 2 + c] += (int32_t)lrint(v * vol / 100);
+            }
         }
     }
 #endif
@@ -305,6 +347,7 @@ void synth_close(Synth *s) {
     if (s->kind == SYNTH_MT32EMU) { mt32emu_close_synth(s->mt); mt32emu_free_context(s->mt); }
 #endif
     if (s->kind == SYNTH_GAME && s->game.close) s->game.close(s->game_ctx);
+    free(s->sinc);
 #ifdef _WIN32
     if (s->kind == SYNTH_PORT) {
         for (int i = 0; i < 300 && s->q_head != s->q_tail; i++) Sleep(1);   /* let the last messages go out */

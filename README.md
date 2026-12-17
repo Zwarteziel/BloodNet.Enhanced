@@ -31,7 +31,7 @@ The core grew out of the [Lucasfilm WW2 Air Combat core](https://github.com/Zwar
   - `ems.c`: expanded memory (LIM EMS 4.0, 8 MB, page frame at E000h), from BloodNet Enhanced.
   - `iso9660.c`: read-only CD images: `.iso`, raw images (`.bin`, GOG's `.gog`) and cue sheets (`.cue`, GOG's `.bdn`), from BloodNet Enhanced.
 - `sound/`: the sound engines.
-  - `midi.c`: where the MIDI of the MPU-401 goes: Munt (MT-32 / CM-32L), Nuked-SC55 (Sound Canvas, SC-55 and SC-55mk2 firmware), a real MIDI port (Windows), or a synthesizer of the game's own. From BloodNet Enhanced.
+  - `midi.c`: where the MIDI of the MPU-401 goes: Munt (MT-32 / CM-32L), Nuked-SC55 (Sound Canvas, SC-55 and SC-55mk2 firmware; band-limited to the real unit's 16 kHz with a windowed-sinc resampler, then its analog output filter, a first-order low-pass at 11 kHz as in DOSBox Staging, `synth_set_sc55_filter`), a real MIDI port (Windows), or a synthesizer of the game's own. From BloodNet Enhanced.
   - `oplmus.c`: an OPL3 music player for MIDI files or live MIDI, with an instrument set of its own after the MT-32's program numbers (from Shadow Sorcerer Enhanced); a game can replace instruments, and it can stand in for an MT-32 as a synthesizer.
   - `mod.c`: tracker modules with libxmp (MOD, OctaMED ...), for music of a game's other versions.
   - `pcm.c`: recorded sound, Ogg Vorbis files decoded with stb_vorbis.
