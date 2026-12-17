@@ -30,7 +30,7 @@ static const char *music_names[] = {"game", "mt32", "gm", "adlib", "none", "amig
 
 static struct {
     char cd_image[1024]; int cd_drive;
-    int music, mt32_model, mt32_rev0, music_volume, amiga_sep;
+    int music, mt32_model, mt32_rev0, music_volume, amiga_sep, sc_filter;
     char mt32_device[128], gm_device[128], mt32_roms[1024], sc_roms[1024], sc_model[64], amiga_dir[1024];
 } SC;
 
@@ -40,6 +40,7 @@ static void defaults(Config *c) {
     SC.music = MUSIC_ADLIB;   /* Vincent: AdLib is the default music */
     strcpy(SC.mt32_device, "emulated"); strcpy(SC.gm_device, "emulated");
     strcpy(SC.sc_model, "SC-55-v1.21");
+    SC.sc_filter = 11000;
     SC.mt32_rev0 = 1;
     SC.music_volume = 100;
     SC.amiga_sep = 70;
@@ -51,6 +52,12 @@ static void defaults(Config *c) {
     strcpy(c->pad[6], "ENTER");    /* Start */
 }
 
+static const char *sc_filter_str(void) {
+    static char b[16];
+    if (SC.sc_filter == 11000) return "on";
+    if (SC.sc_filter <= 0) return "off";
+    snprintf(b, sizeof b, "%d", SC.sc_filter); return b;
+}
 static void ini_write(FILE *f, const Config *c) {
     (void)c;
     fprintf(f,
@@ -90,11 +97,14 @@ static void ini_write(FILE *f, const Config *c) {
         "soundcanvas_roms=%s\n"
         "; The Sound Canvas model: the name of its folder in soundcanvas-roms.\n"
         "soundcanvas_model=%s\n"
+        "; The Sound Canvas's analog output filter (first order low-pass, as in DOSBox\n"
+        "; Staging): on (11000 Hz), off, or a cut-off in Hz.\n"
+        "soundcanvas_filter=%s\n"
         "; 1 = a pause after each SysEx message, which a real MT-32 of the first generation\n"
         "; needs (\"Exc. Buffer overflow\" otherwise). Only used for a MIDI port.\n"
         "mt32_rev0=%d\n",
         music_names[SC.music], SC.mt32_device, SC.mt32_model ? "mt32" : "cm32l", SC.gm_device,
-        SC.mt32_roms, SC.sc_roms, SC.sc_model, SC.mt32_rev0);
+        SC.mt32_roms, SC.sc_roms, SC.sc_model, sc_filter_str(), SC.mt32_rev0);
     fprintf(f,
         "; The folder with the Amiga version's music (\"blood net - intro.mmd1\" etc.).\n"
         "; Empty = search this program's folder, the game folder, the two folders above it\n"
@@ -118,6 +128,7 @@ static int ini_read(Config *c, const char *k, const char *v) {
     else if (!strcasecmp(k, "mt32_model")) SC.mt32_model = !strcasecmp(v, "mt32") || !strcasecmp(v, "mt-32");
     else if (!strcasecmp(k, "mt32_roms")) snprintf(SC.mt32_roms, sizeof SC.mt32_roms, "%s", v);
     else if (!strcasecmp(k, "soundcanvas_roms")) snprintf(SC.sc_roms, sizeof SC.sc_roms, "%s", v);
+    else if (!strcasecmp(k, "soundcanvas_filter")) SC.sc_filter = !strcasecmp(v, "on") ? 11000 : !strcasecmp(v, "off") ? 0 : atoi(v);
     else if (!strcasecmp(k, "soundcanvas_model")) snprintf(SC.sc_model, sizeof SC.sc_model, "%s", v);
     else if (!strcasecmp(k, "mt32_rev0")) SC.mt32_rev0 = atoi(v);
     else if (!strcasecmp(k, "music_volume")) SC.music_volume = atoi(v);
@@ -325,7 +336,7 @@ static void start(Machine *m, const Config *c) {
             if (want_mt32 && find_rom_dir(m->gamedir, SC.mt32_roms, "mt32-roms", probe_mt32, NULL, dir, sizeof dir))
                 { synth_set_mt32_model(SC.mt32_model); synth = synth_open(SYNTH_MT32EMU, dir, 44100, 0, err, sizeof err); }
             else if (want_gm && find_rom_dir(m->gamedir, SC.sc_roms, "soundcanvas-roms", probe_sc, SC.sc_model, dir, sizeof dir))
-                synth = synth_open(SYNTH_SC55, dir, 44100, 0, err, sizeof err);
+                { synth_set_sc55_filter(SC.sc_filter); synth = synth_open(SYNTH_SC55, dir, 44100, 0, err, sizeof err); }
             else snprintf(err, sizeof err, "no %s ROM files found (folder %s)", want_mt32 ? "MT-32" : "Sound Canvas", want_mt32 ? "mt32-roms" : "soundcanvas-roms");
         } else synth = synth_open(SYNTH_PORT, dev, 44100, want_mt32 && SC.mt32_rev0, err, sizeof err);
         if (synth) snprintf(msg, sizeof msg, "Music: %s", synth_name(synth));
