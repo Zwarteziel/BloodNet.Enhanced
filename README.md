@@ -22,7 +22,9 @@ of DOSBox Staging 0.83.
 
 1. Unzip `BloodNet-Enhanced-1.0.0.zip` into the folder of the installed game,
    the diskette or the CD version (the folder with `BLOODNET.COM` and
-   `BLOODNET.CFG`, such as `C:\MPS\BNCD` or GOG's installation folder).
+   `BLOODNET.CFG`, such as `C:\MPS\BNCD` or GOG's installation folder), or
+   into the top folder of the Steam version (`steamapps\common\BloodNet`):
+   the game in `MPS\BNCD` below it and the image in `CD` are found.
 2. CD version: put the CD image (`.iso`, `.cue`) next to it, or set
    `cd_image=` in `bloodnet-enhanced.ini`. GOG's image (`Bloodnet.bdn` with
    `Bloodnet.gog`) is already there; a folder inside the game folder and a

@@ -252,6 +252,8 @@ static int find_iso(const char *dir, char *out, size_t outsz) {
     return 0;
 }
 
+static char cd_found[1400];   /* the CD image mounted, for the log */
+
 /* ------------------------------------------------------------------ DOS */
 static void dos_setup(Machine *m) {
     machine_enable_opl3(m);
@@ -282,7 +284,7 @@ static void dos_setup(Machine *m) {
         if (d) closedir(d);
         if (!found) iso[0] = 0;
     }
-    if (iso[0]) machine_mount_cd(m, iso, SC.cd_drive);
+    if (iso[0] && machine_mount_cd(m, iso, SC.cd_drive) == 0) snprintf(cd_found, sizeof cd_found, "%s", iso);
     /* GOG's versions put a cloud_saves folder over drive C: (saves, settings) */
     char overlay[1400];
     if (file_exists_ci(m->gamedir, "cloud_saves", overlay, sizeof overlay) && is_dir(overlay)) machine_set_overlay(m, overlay);
@@ -297,6 +299,7 @@ static void start(Machine *m, const Config *c) {
         if (lf) { m->log = lf; m->log_level = getenv("BNE_LOG") ? atoi(getenv("BNE_LOG")) : 0; }
     }
     machine_logf(m, 0, "BloodNet Enhanced v" APP_VERSION ", %s version in %s\n", S.disk_version ? "diskette" : "CD", m->gamedir);
+    if (cd_found[0]) machine_logf(m, 0, "CD image: %s\n", cd_found);
     if (m->overlay[0]) machine_logf(m, 0, "Saves and settings go to %s (as with GOG's DOSBox)\n", m->overlay);
     if (!S.disk_version && !m->have_iso)
         host_status("The BloodNet CD image was not found: put it next to the program or set cd_image=");
