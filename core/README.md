@@ -31,17 +31,18 @@ The core grew out of the [Lucasfilm WW2 Air Combat core](https://github.com/Zwar
   - `ems.c`: expanded memory (LIM EMS 4.0, 8 MB, page frame at E000h), from BloodNet Enhanced.
   - `iso9660.c`: read-only CD images: `.iso`, raw images (`.bin`, GOG's `.gog`) and cue sheets (`.cue`, GOG's `.bdn`), from BloodNet Enhanced.
 - `sound/`: the sound engines.
-  - `midi.c`: where the MIDI of the MPU-401 goes: Munt (MT-32 / CM-32L), Nuked-SC55 (Sound Canvas, SC-55 and SC-55mk2 firmware; band-limited to the real unit's 16 kHz with a windowed-sinc resampler, then its analog output filter, a first-order low-pass at 11 kHz as in DOSBox Staging, `synth_set_sc55_filter`), a real MIDI port (Windows), or a synthesizer of the game's own. From BloodNet Enhanced.
+  - `midi.c`: where the MIDI of the MPU-401 goes: Munt (MT-32 / CM-32L), Nuked-SC55 (Sound Canvas, SC-55 and SC-55mk2 firmware; band-limited to the real unit's 16 kHz with a windowed-sinc resampler, then its analog output filter, a first-order low-pass at 11 kHz as in DOSBox Staging, `synth_set_sc55_filter`, and without the emulation's DC offset; the firmware's two-second boot runs at `synth_open`, so the first notes are on time), a real MIDI port (Windows), or a synthesizer of the game's own. From BloodNet Enhanced.
   - `oplmus.c`: an OPL3 music player for MIDI files or live MIDI, with an instrument set of its own after the MT-32's program numbers (from Shadow Sorcerer Enhanced); a game can replace instruments, and it can stand in for an MT-32 as a synthesizer.
   - `mod.c`: tracker modules with libxmp (MOD, OctaMED ...), for music of a game's other versions.
   - `pcm.c`: recorded sound, Ogg Vorbis files decoded with stb_vorbis.
+  - `stream.c`: recorded music streamed from MP3 files (dr_mp3) while it plays, repeated at a song's length (refined to where the recording matches its start), for recordings of a game's other versions.
 - `game.h`: the game profile (see below).
 - `core.sh`: the core's source files and include paths, for a game's `build.sh`.
 - `tools/headless.c`: test runner without a window (scripted input, screenshots, sound).
 - `tools/unexepack.py`, `tools/unlzexe.py`: unpack EXEPACK and LZEXE programs for analysis.
 - `tests/`: processor tests against the SingleStepTests suites (see below), regression tests per game (`tests/regress`), and a test of the DOS layer (`tests/dos`, see below).
 
-Munt, Nuked-SC55, libxmp and Ogg are built in only for the games that ask for them (see "Building a game"); the others get none of it.
+Munt, Nuked-SC55, libxmp, Ogg and MP3 are built in only for the games that ask for them (see "Building a game"); the others get none of it.
 
 ## The game profile
 
@@ -69,7 +70,7 @@ $CC ... $CORE_INC -Isrc -o build/win/Game-Enhanced.exe $CORE_SRC src/game.c ...
 cc ... $CORE_INC -Isrc -o build/headless $CORE_HEADLESS_SRC src/game.c -lm
 ```
 
-Sound engines are chosen the same way, with `CORE_SOUND` (any of `mt32 sc55 mod ogg`). Munt and libxmp are static libraries (`MT32=`, `XMP=`: their install folders, built with CMake as static libraries); Nuked-SC55 is C++ in `third_party/`, so the game builds those files first and links with the C++ compiler:
+Sound engines are chosen the same way, with `CORE_SOUND` (any of `mt32 sc55 mod ogg mp3`). Munt and libxmp are static libraries (`MT32=`, `XMP=`: their install folders, built with CMake as static libraries); Nuked-SC55 is C++ in `third_party/`, so the game builds those files first and links with the C++ compiler:
 
 ```
 CORE_SOUND="mt32 sc55 mod ogg"; MT32=/opt/mt32emu-win; XMP=/opt/xmp-win
@@ -97,7 +98,7 @@ Left out: the coprocessor, HLT, interrupts, faults on words over the end of a se
 
 ## Sound tests
 
-`tests/sound/run.sh` (needs nasm, python3, and oggenc for the Ogg part) runs `sndtest.asm` on the core with a Sound Blaster, an MPU-401 and the OPL3's second bank: MPU-401 reset and UART mode, MIDI notes after three seconds, the Sound Blaster's reset, DSP version and an 8-bit DMA block ending in its interrupt, a note on the OPL3's second bank; the MIDI goes to the OPL3 player and the sound is compared by checksum. With `MT32_ROMS=` and `SC55_ROMS=` (ROM folders) it also plays the MIDI on Munt and Nuked-SC55 and checks that they are heard (the SC-55 mk1 firmware takes between one and three seconds to start, like the real one). `players.c` checks the OPL3 player with a MIDI file, a small module made by the test (libxmp) and an Ogg file.
+`tests/sound/run.sh` (needs nasm, python3, and oggenc for the Ogg part) runs `sndtest.asm` on the core with a Sound Blaster, an MPU-401 and the OPL3's second bank: MPU-401 reset and UART mode, MIDI notes after three seconds, the Sound Blaster's reset, DSP version and an 8-bit DMA block ending in its interrupt, a note on the OPL3's second bank; the MIDI goes to the OPL3 player and the sound is compared by checksum. With `MT32_ROMS=` and `SC55_ROMS=` (ROM folders) it also plays the MIDI on Munt and Nuked-SC55 and checks that they are heard (the SC-55 firmware's start, about two seconds, runs when the synth is opened). `players.c` checks the OPL3 player with a MIDI file, a small module made by the test (libxmp) and an Ogg file.
 
 ## Working on the core
 
@@ -111,6 +112,6 @@ Before a change goes in, the regression tests of all games that use the core sho
 
 ## Licence
 
-GPL-3.0-or-later, (c) Zwarteziel. Third-party parts: Nuked-OPL3 (LGPL-2.1-or-later, `third_party/`), Nuked-SC55 (GPL-2.0-or-later, `third_party/nuked-sc55/`), stb_vorbis (public domain, `third_party/stb_vorbis.c`), shaders from DOSBox Staging 0.83 (MIT, `third_party/dosbox-staging-shaders/`). Linked in when a game asks for them: Munt's libmt32emu (LGPL-2.1-or-later) and libxmp (MIT).
+GPL-3.0-or-later, (c) Zwarteziel. Third-party parts: Nuked-OPL3 (LGPL-2.1-or-later, `third_party/`), Nuked-SC55 (GPL-2.0-or-later, `third_party/nuked-sc55/`), stb_vorbis (public domain, `third_party/stb_vorbis.c`), dr_mp3 0.7.4 (public domain or MIT-0, `third_party/dr_mp3.h`), shaders from DOSBox Staging 0.83 (MIT, `third_party/dosbox-staging-shaders/`). Linked in when a game asks for them: Munt's libmt32emu (LGPL-2.1-or-later) and libxmp (MIT).
 
 The games themselves are (c) their publishers and are not included.
