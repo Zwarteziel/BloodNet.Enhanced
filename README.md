@@ -71,13 +71,18 @@ plays; BloodNet Enhanced tells the game it has that card (in memory only:
 | `none` | no music | |
 | `game` | as chosen in the game's SETUP | |
 
-`mt32_device=emulated` uses Munt with the MT-32 ROM files (`MT32_CONTROL.ROM`,
-`MT32_PCM.ROM`); `gm_device=emulated` uses Nuked-SC55 with Sound Canvas ROM
-files. The ROM folders are laid out as for DOSBox Staging: `mt32-roms` and
-`soundcanvas-roms` (one folder per model, `soundcanvas_model=`, default
-`SC-55-v1.21`). They are found next to the exe, in the game folder and the two
-folders above it, and in DOSBox Staging's folder (`%LOCALAPPDATA%\DOSBox`), or
-set `mt32_roms=` and `soundcanvas_roms=`. When the ROM files or the MIDI port
+`mt32_device=emulated` uses Munt with the ROM files of an MT-32 or CM-32L;
+`gm_device=emulated` uses Nuked-SC55 with the ROM files of a Sound Canvas
+(SC-55 v1.00, v1.10, v1.20, v1.21, v2.00 or SC-55mk2 v1.01). The ROMs are
+recognised by their content, so their file names and folders do not matter:
+BloodNet Enhanced looks next to the exe, in the game folder and the two
+folders above it, and in DOSBox Staging's folder (`%LOCALAPPDATA%\DOSBox`),
+first in folders called `mt32-roms`, `soundcanvas-roms`, `MT-32`, `SC-55`,
+`roms` and the like (DOSBox Staging's layout works as it is), then in any
+folder up to two levels deep. `mt32_roms=` and `soundcanvas_roms=` name a
+folder to search instead; with ROMs of several Sound Canvas models,
+`soundcanvas_model=` (default `SC-55-v1.21`) chooses. The log says which ROMs
+were found where. When the ROM files or the MIDI port
 are not found, the game plays its AdLib music (the log says why).
 
 Each kind of music goes to the synth it was written for: the LAPC-1 music to
@@ -89,8 +94,8 @@ Staging; `soundcanvas_filter=off` (or a cut-off in Hz) changes that.
 `music_volume=` (percent) sets the volume of the emulated MT-32, Sound Canvas
 and Amiga music.
 
-`mt32_model=cm32l` (default) makes Munt emulate a CM-32L when `CM32L_CONTROL.ROM`
-and `CM32L_PCM.ROM` are in `mt32-roms`: the CM-32L is the same synth as the
+`mt32_model=cm32l` (default) makes Munt emulate a CM-32L when CM-32L ROMs are
+found: the CM-32L is the same synth as the
 Roland LAPC-1 the game was written for. `mt32_model=mt32` uses the MT-32 ROMs.
 The game sends no SysEx: its MT-32 music uses the built-in sounds only.
 
@@ -179,7 +184,9 @@ Start is Enter and Back is Esc (`[gamepad]` in the ini file).
 ## Changes
 
 - **0.6.0**: runs on ZWZ.DOS.Enhanced.Core instead of its own emulation layer.
-  The Amiga music can also be MP3 recordings. The emulated Sound Canvas has
+  The Amiga music can also be MP3 recordings. The MT-32 and Sound Canvas ROMs
+  are recognised by their content, wherever they are and whatever they are
+  called. The emulated Sound Canvas has
   started before the game, so its first notes are on time.
   The CD image is also found in a folder inside the game folder. AdLib is now the default music. The emulated
   Sound Canvas is band-limited and filtered like the real unit

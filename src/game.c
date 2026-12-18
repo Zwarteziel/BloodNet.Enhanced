@@ -14,6 +14,7 @@
 #include <sys/stat.h>
 #include "bn.h"
 #include "subtitles.h"
+#include "roms.h"
 #include "hle.h"
 #include "iso9660.h"
 #include "game.h"
@@ -92,20 +93,22 @@ static void ini_write(FILE *f, const Config *c) {
         "; this PC are listed in " LOG_NAME ".\n"
         "mt32_device=%s\n"
         "; Which synth Munt emulates: cm32l (the CM-32L, the same as the Roland LAPC-1 the\n"
-        "; game was written for; needs CM32L_CONTROL.ROM and CM32L_PCM.ROM) or mt32 (the\n"
-        "; original MT-32). Without CM-32L ROMs the MT-32 ROMs are used.\n"
+        "; game was written for) or mt32 (the original MT-32). Without CM-32L ROMs the\n"
+        "; MT-32 ROMs are used.\n"
         "mt32_model=%s\n"
         "; Where the General MIDI music goes: emulated (Nuked-SC55, needs Sound Canvas ROM\n"
         "; files) or the name of a MIDI port, e.g. UM-ONE for a real Sound Canvas.\n"
         "; none (both): the MIDI goes nowhere (for tests).\n"
         "gm_device=%s\n"
-        "; Folders with the ROM files, laid out as for DOSBox Staging: mt32-roms with\n"
-        "; the MT-32 and/or CM-32L ROM files, soundcanvas-roms with a folder per model.\n"
-        "; Empty = look for mt32-roms and soundcanvas-roms next to this program, in the game\n"
-        "; folder and the folders above it, and in DOSBox Staging's own folder.\n"
+        "; Folders with the ROM files. The ROMs are recognised by their content, so the\n"
+        "; names of the files and folders do not matter. Empty = look next to this\n"
+        "; program, in the game folder and the two folders above it, and in DOSBox\n"
+        "; Staging's own folder: in folders called mt32-roms, soundcanvas-roms, MT-32,\n"
+        "; SC-55, roms ... first, then two folders deep. Which ROMs were found is in the log.\n"
         "mt32_roms=%s\n"
         "soundcanvas_roms=%s\n"
-        "; The Sound Canvas model: the name of its folder in soundcanvas-roms.\n"
+        "; The Sound Canvas model when ROMs of several are found: SC-55-v1.21, SC-55-v1.20,\n"
+        "; SC-55-v2.00, SC-55-v1.10, SC-55-v1.00 or SC-55mk2-v1.01.\n"
         "soundcanvas_model=%s\n"
         "; The Sound Canvas's analog output filter (first order low-pass, as in DOSBox\n"
         "; Staging): on (11000 Hz), off, or a cut-off in Hz.\n"
@@ -174,46 +177,25 @@ static int file_exists_ci(const char *dir, const char *name, char *out, size_t o
 }
 static int is_dir(const char *p) { struct stat st; return stat(p, &st) == 0 && S_ISDIR(st.st_mode); }
 
-/* a ROM folder: the one in the ini file, or "name" (mt32-roms /
- * soundcanvas-roms) next to the program, in the game folder or above it, or
- * in DOSBox Staging's folder. probe says whether a folder is the right one. */
-static int find_rom_dir(const char *gamedir, const char *given, const char *name,
-                        int (*probe)(const char *, char *, size_t, const char *), const char *arg, char *out, size_t outsz) {
-    char base[1100], cand[6][1300]; int n = 0;
+/* The ROMs of an emulated synth, recognised by their content (core
+ * sound/roms.c): in the folder in the ini file, else next to the program, in
+ * the game folder or the two folders above it, or in DOSBox Staging's folder,
+ * in folders called as usual (mt32-roms, soundcanvas-roms, MT-32, SC-55 ...)
+ * first, then anywhere two folders deep. */
+static int find_roms(const char *gamedir, int kind, const char *given, const char *model, RomSet *r) {
+    char base[1100], cand[6][1300]; const char *roots[6]; int n = 0;
     host_path("", base, sizeof base);
     if (given && given[0]) snprintf(cand[n++], sizeof cand[0], "%s", given);
     else {
-        snprintf(cand[n++], sizeof cand[0], "%s%s", base, name);
-        snprintf(cand[n++], sizeof cand[0], "%s/%s", gamedir, name);
-        snprintf(cand[n++], sizeof cand[0], "%s/../%s", gamedir, name);
-        snprintf(cand[n++], sizeof cand[0], "%s/../../%s", gamedir, name);
+        snprintf(cand[n++], sizeof cand[0], "%s.", base);
+        snprintf(cand[n++], sizeof cand[0], "%s", gamedir);
+        snprintf(cand[n++], sizeof cand[0], "%s/..", gamedir);
+        snprintf(cand[n++], sizeof cand[0], "%s/../..", gamedir);
         const char *la = getenv("LOCALAPPDATA");
-        if (la) snprintf(cand[n++], sizeof cand[0], "%s/DOSBox/%s", la, name);
+        if (la) snprintf(cand[n++], sizeof cand[0], "%s/DOSBox", la);
     }
-    for (int i = 0; i < n; i++) if (probe(cand[i], out, outsz, arg)) return 1;
-    return 0;
-}
-static int probe_mt32(const char *dir, char *out, size_t outsz, const char *arg) {
-    (void)arg;
-    if (!file_exists_ci(dir, "MT32_CONTROL.ROM", NULL, 0) && !file_exists_ci(dir, "CM32L_CONTROL.ROM", NULL, 0)) return 0;
-    snprintf(out, outsz, "%s", dir);
-    return 1;
-}
-static int sc_set(const char *dir) { return file_exists_ci(dir, "sc55_rom1.bin", NULL, 0) || file_exists_ci(dir, "rom1.bin", NULL, 0); }
-/* the soundcanvas-roms folder: the model's subfolder (arg), else the first set found */
-static int probe_sc(const char *dir, char *out, size_t outsz, const char *model) {
-    char sub[1400];
-    if (model && model[0]) { snprintf(sub, sizeof sub, "%s/%s", dir, model); if (sc_set(sub)) { snprintf(out, outsz, "%s", sub); return 1; } }
-    if (sc_set(dir)) { snprintf(out, outsz, "%s", dir); return 1; }
-    DIR *d = opendir(dir); struct dirent *e; int found = 0;
-    if (!d) return 0;
-    while (!found && (e = readdir(d))) {
-        if (e->d_name[0] == '.') continue;
-        snprintf(sub, sizeof sub, "%s/%s", dir, e->d_name);
-        if (is_dir(sub) && sc_set(sub)) { snprintf(out, outsz, "%s", sub); found = 1; }
-    }
-    closedir(d);
-    return found;
+    for (int i = 0; i < n; i++) roots[i] = cand[i];
+    return roms_find(kind, roots, n, model, r);
 }
 /* The Amiga modules: the folder in the ini file, else the folder (or one of
  * its subfolders) next to the program, the game folder and the two folders
@@ -362,11 +344,13 @@ static void start(Machine *m, const Config *c) {
         const char *dev = want_mt32 ? SC.mt32_device : SC.gm_device;
         if (!strcasecmp(dev, "none")) snprintf(msg, sizeof msg, "Music: the MIDI goes nowhere (%s_device=none)", want_mt32 ? "mt32" : "gm");   /* tests */
         else if (!strcasecmp(dev, "emulated") || !dev[0]) {
-            if (want_mt32 && find_rom_dir(m->gamedir, SC.mt32_roms, "mt32-roms", probe_mt32, NULL, dir, sizeof dir))
-                { synth_set_mt32_model(SC.mt32_model); synth = synth_open(SYNTH_MT32EMU, dir, 44100, 0, err, sizeof err); }
-            else if (want_gm && find_rom_dir(m->gamedir, SC.sc_roms, "soundcanvas-roms", probe_sc, SC.sc_model, dir, sizeof dir))
-                { synth_set_sc55_filter(SC.sc_filter); synth = synth_open(SYNTH_SC55, dir, 44100, 0, err, sizeof err); }
-            else snprintf(err, sizeof err, "no %s ROM files found (folder %s)", want_mt32 ? "MT-32" : "Sound Canvas", want_mt32 ? "mt32-roms" : "soundcanvas-roms");
+            RomSet r;
+            if (find_roms(m->gamedir, want_mt32 ? ROMS_MT32 : ROMS_SC55, want_mt32 ? SC.mt32_roms : SC.sc_roms,
+                          want_mt32 ? (SC.mt32_model ? "mt32" : "cm32l") : SC.sc_model, &r)) {
+                machine_logf(m, 0, "%s ROMs: %s in %s\n", want_mt32 ? "MT-32" : "Sound Canvas", r.name, r.dir);
+                if (want_mt32) { synth_set_mt32_model(SC.mt32_model); synth = synth_open(SYNTH_MT32EMU, r.dir, 44100, 0, err, sizeof err); }
+                else { synth_set_sc55_filter(SC.sc_filter); synth_set_sc55_model(r.model); synth = synth_open(SYNTH_SC55, r.dir, 44100, 0, err, sizeof err); }
+            } else snprintf(err, sizeof err, "no %s ROM files found", want_mt32 ? "MT-32" : "Sound Canvas");
         } else synth = synth_open(SYNTH_PORT, dev, 44100, want_mt32 && SC.mt32_rev0, err, sizeof err);
         if (synth) snprintf(msg, sizeof msg, "Music: %s", synth_name(synth));
         else if (strcasecmp(dev, "none")) { snprintf(msg, sizeof msg, "Music: %s - AdLib music instead", err); S.cfg_music = 5; }
