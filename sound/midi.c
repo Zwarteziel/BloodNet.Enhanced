@@ -43,6 +43,7 @@ struct Synth {
     float *sinc; int taps, phases;                  /* sinc[phase * taps + k] */
     float hist[2][512]; int hist_n;                 /* last input frames, newest at the end */
     double lpf_a, lpf_y[2];
+    double dc_r, dc_x[2], dc_y[2];                  /* the output's coupling capacitor: no DC */
     int sc55_started;
     /* the game's own */
     SynthGame game; void *game_ctx;
@@ -205,6 +206,7 @@ Synth *synth_open(int kind, const char *arg, int rate, int rev0, char *err, int 
                 for (int k = 0; k < s->taps; k++) row[k] = (float)(row[k] / sum);
             }
             s->lpf_a = sc55_filter_hz > 0 ? 1.0 - exp(-2 * M_PI * sc55_filter_hz / rate) : 1.0;
+            s->dc_r = 1.0 - 2 * M_PI * 5.0 / rate;     /* high-pass at 5 Hz */
         }
         const char *b = strrchr(arg, '/'); const char *b2 = strrchr(arg, '\\');
         if (b2 > b) b = b2;
@@ -313,7 +315,8 @@ void synth_render(Synth *s, int32_t *mix, int n, int vol) {
             (void)half;
             for (int c = 0; c < 2; c++) {
                 s->lpf_y[c] += s->lpf_a * (acc[c] - s->lpf_y[c]);
-                double v = s->lpf_y[c];
+                double v = s->lpf_y[c] - s->dc_x[c] + s->dc_r * s->dc_y[c];
+                s->dc_x[c] = s->lpf_y[c]; s->dc_y[c] = v;
                 mix[i * 2 + c] += (int32_t)lrint(v * vol / 100);
             }
         }

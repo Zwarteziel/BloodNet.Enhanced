@@ -28,6 +28,7 @@ static int sc55_read(const std::string &path, uint8_t *dst, size_t want, size_t 
     return got ? n > 0 : n == want;
 }
 
+extern "C" int sc55_render(short *out, int frames);
 extern "C" int sc55_open(const char *dir, char *err, int errlen)
 {
     std::string d(dir);
@@ -64,6 +65,15 @@ extern "C" int sc55_open(const char *dir, char *err, int errlen)
     SM_Reset();
     PCM_Reset();
     sc55_carry_n = 0;
+    {   /* the firmware boots for about two seconds (emulated) before it reads
+         * MIDI; a real unit is switched on long before the game starts, so the
+         * boot runs now, without sound, and the game's first notes are not
+         * late (it takes a few hundredths of a second) */
+        int rate = mk1 ? 64000 : 66207;
+        static short scratch[2 * 640];
+        for (int n = 0; n < rate * 5 && !(dev_register[DEV_SCR] & 16); n += 640) sc55_render(scratch, 640);
+        sc55_carry_n = 0;
+    }
     return mk1 ? 64000 : 66207;
 }
 
