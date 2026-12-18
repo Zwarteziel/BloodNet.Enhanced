@@ -3,9 +3,7 @@
 Version 1.0.0
 
 Play **BloodNet** (MicroProse, 1994) on modern Windows without installing
-DOSBox. You need your own copy of the game: the installed game folder
-(`BLOODNET.COM`, `BLOODNET.CFG`, `SAVE`, ...), and for the CD version the CD
-as an image file.
+DOSBox. You need your own copy of the game.
 
 
 ## Installation
