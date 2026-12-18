@@ -138,6 +138,14 @@ BloodNet Enhanced repeats it at the song's length instead, at the sample where
 the recording matches its own start, so the repeat is seamless and the
 fade-out is not heard.
 
+**Where to find it.** The music is not included. The original OctaMED modules
+by Andy Soar are on the
+[modland mirror](https://ftp.amigascne.org/mirrors/ftp.modland.com/pub/modules/OctaMED%20MMD1/Andy%20Soar/);
+MP3 recordings of them are on
+[GamesReplay](https://www.gamesreplay.net/gr/download/bloodnet-commodore-amiga-ost/)
+and [KHInsider](https://downloads.khinsider.com/game-soundtracks/album/bloodnet-amiga)
+(the same files; they are recognised whatever they are called).
+
 | MUSIC.ML (ROL-/SCC-/ADL-) | Amiga module |
 |---|---|
 | INT0 | intro |
