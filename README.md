@@ -25,10 +25,8 @@ well as current GOG / Steam-installations.
 
 4. (optional) You can set an alternative directory with `gamedir=`.
 
-On first start the program writes `bloodnet-enhanced.ini` next to the exe,
-with a short explanation of every setting. The music card is chosen with
-`music=` (see below). A message at the start tells you which version, image, 
-music and ROM files were found.
+On the first start the program writes `bloodnet-enhanced.ini` next to the 
+exe, with a short explanation of every setting.
 
 
 ### Music
