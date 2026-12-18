@@ -31,8 +31,10 @@ with a short explanation of every setting; an ini file of an older version is
 brought up to date (your values are kept; `cycles=` becomes `mips=`). The
 game's sound effects use the emulated Sound Blaster Pro at 220h, IRQ 7, DMA 1;
 the music card is chosen with `music=` (below), so the game's own `SETUP`
-need not be run. `bloodnet-enhanced.log` next to the exe says which version,
-CD image, music and ROM files were found.
+need not be run. `sound=off` switches all sound off (the speech and the music
+too; an old ini file's `sound=0` stays off, and a message at the start says
+so); `sound=on` switches it on. `bloodnet-enhanced.log` next to the exe says
+which version, CD image, music and ROM files were found.
 
 ## Versions
 

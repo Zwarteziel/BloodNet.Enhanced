@@ -374,7 +374,7 @@ static void start(Machine *m, const Config *c) {
     if (synth) machine_set_synth(m, synth);
     m->music_volume = SC.music_volume;
     machine_logf(m, 0, "%s\n", msg);
-    host_status(msg);
+    host_status(c->sound ? msg : "Sound is off (sound= in the ini file)");
 }
 
 /* ------------------------------------------------------------------ hooks */
@@ -407,7 +407,8 @@ const GameInfo GAME = {
     .original = "BloodNet (1993)",
     .exe = {"BLOODNET.COM", NULL},
     .files_hint = "BLOODNET.COM and BLOODNET.CFG (usually C:\\MPS\\BN or C:\\MPS\\BNCD)",
-    .sound_help = "; Sound: 1 = on (Sound Blaster Pro, the AdLib and the music: see music= below), 0 = off\n",
+    .sound_help = "; Sound: on (the Sound Blaster Pro, the AdLib and the music: see music= above) or off\n",
+    .sound_on_off = 1,
     .mips_help = "; Emulated CPU speed in million instructions per second (25 = a fast 486;\n"
                  "; Ctrl+F11 / Ctrl+F12 change it while playing and save it here).\n",
     .default_mips = 25,
