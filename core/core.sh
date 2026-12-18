@@ -29,7 +29,7 @@ CORE_HEADLESS_SRC="$C/tools/headless.c $CORE_PC_SRC"
 # CORE_LIBS: the libraries to link; with mt32 or sc55 the program has C++ in
 # it: link with g++ (CORE_LINK_CXX=1), and build the C++ files first with
 #   core_cxx_objs <c++ compiler> <object folder>   (sets CORE_CXX_OBJ)
-CORE_SOUND_SRC="$C/sound/midi.c $C/sound/oplmus.c $C/sound/pcm.c $C/sound/mod.c $C/sound/stream.c"
+CORE_SOUND_SRC="$C/sound/midi.c $C/sound/roms.c $C/sound/oplmus.c $C/sound/pcm.c $C/sound/mod.c $C/sound/stream.c"
 CORE_LIBS=""; CORE_CXX_SRC=""; CORE_CXX_OBJ=""; CORE_LINK_CXX=0
 for o in ${CORE_SOUND:-}; do
   case $o in

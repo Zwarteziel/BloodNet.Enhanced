@@ -2,6 +2,7 @@
  * Canvas), real MIDI ports (Windows, winmm) and the game's own. From
  * BloodNet Enhanced. GPL-3.0-or-later. */
 #include "midi.h"
+#include "roms.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -19,7 +20,7 @@
 
 #ifdef CORE_SC55
 /* the Nuked-SC55 core (third_party/nuked-sc55, C++ with C linkage) */
-int sc55_open(const char *dir, char *err, int errlen);
+int sc55_open_files(const char *rom1, const char *rom2, const char *const *wave, const char *smrom, int mk1, char *err, int errlen);
 void sc55_midi(const unsigned char *b, int n);
 int sc55_render(short *out, int frames);
 #endif
@@ -139,6 +140,12 @@ static int sc55_filter_hz = 11000;
 void synth_set_sc55_filter(int hz) { sc55_filter_hz = hz < 0 ? 0 : hz; }
 static int mt32_model_pref;   /* 0 = CM-32L if present, 1 = MT-32 */
 void synth_set_mt32_model(int mt32) { mt32_model_pref = mt32 ? 1 : 0; }
+static char sc55_model_pref[32] = "SC-55-v1.21";
+void synth_set_sc55_model(const char *model) { snprintf(sc55_model_pref, sizeof sc55_model_pref, "%s", model ? model : ""); }
+/* the ROM set in a folder (or below it): by content, whatever the files are called */
+static int find_set(int kind, const char *dir, const char *model, RomSet *r) {
+    return roms_in_dir(kind, dir, model, r) || roms_find(kind, &dir, 1, model, r);
+}
 
 Synth *synth_open(int kind, const char *arg, int rate, int rev0, char *err, int errlen) {
     Synth *s = calloc(1, sizeof *s);
@@ -150,24 +157,11 @@ Synth *synth_open(int kind, const char *arg, int rate, int rev0, char *err, int 
 #else
         mt32emu_report_handler_i rh = {0};
         s->mt = mt32emu_create_context(rh, NULL);
-        char p[1200];
         int ok = 1;
         /* a matching pair: CM-32L (= LAPC-I, what most games were written for) or MT-32 */
-        static const char *sets[2][4] = {
-            {"CM32L_CONTROL.ROM", "cm32l_control.rom", "CM32L_PCM.ROM", "cm32l_pcm.rom"},
-            {"MT32_CONTROL.ROM", "mt32_control.rom", "MT32_PCM.ROM", "mt32_pcm.rom"}};
-        int have_c = 0, have_p = 0;
-        for (int k = 0; k < 2 && !(have_c && have_p); k++) {
-            const char **set = sets[mt32_model_pref == 1 ? 1 - k : k];
-            FILE *f; char c[1200] = "", q[1200] = "";
-            for (int i = 0; i < 2 && !c[0]; i++) { snprintf(p, sizeof p, "%s/%s", arg, set[i]); if ((f = fopen(p, "rb"))) { fclose(f); strcpy(c, p); } }
-            for (int i = 2; i < 4 && !q[0]; i++) { snprintf(p, sizeof p, "%s/%s", arg, set[i]); if ((f = fopen(p, "rb"))) { fclose(f); strcpy(q, p); } }
-            if (!c[0] || !q[0]) continue;
-            if (have_c || have_p) { mt32emu_free_context(s->mt); s->mt = mt32emu_create_context(rh, NULL); }
-            have_c = mt32emu_add_rom_file(s->mt, c) == MT32EMU_RC_ADDED_CONTROL_ROM;
-            have_p = mt32emu_add_rom_file(s->mt, q) == MT32EMU_RC_ADDED_PCM_ROM;
-        }
-        if (!have_c || !have_p) { snprintf(err, (size_t)errlen, "MT-32 ROMs not found in %s", arg); ok = 0; }
+        RomSet r;
+        if (!find_set(ROMS_MT32, arg, mt32_model_pref == 1 ? "mt32" : "cm32l", &r)) { snprintf(err, (size_t)errlen, "MT-32 ROMs not found in %s", arg); ok = 0; }
+        else if (mt32emu_add_rom_file(s->mt, r.ctrl) != MT32EMU_RC_ADDED_CONTROL_ROM || mt32emu_add_rom_file(s->mt, r.pcm) != MT32EMU_RC_ADDED_PCM_ROM) { snprintf(err, (size_t)errlen, "MT-32 ROMs in %s could not be loaded", r.dir); ok = 0; }
         if (ok) {
             mt32emu_set_stereo_output_samplerate(s->mt, rate);
             mt32emu_set_samplerate_conversion_quality(s->mt, MT32EMU_SRCQ_GOOD);
@@ -186,7 +180,10 @@ Synth *synth_open(int kind, const char *arg, int rate, int rev0, char *err, int 
 #else
         static int sc55_in_use;
         if (sc55_in_use) { snprintf(err, (size_t)errlen, "Sound Canvas emulation already in use"); free(s); return NULL; }
-        s->src_rate = sc55_open(arg, err, errlen);
+        RomSet r;
+        if (!find_set(ROMS_SC55, arg, sc55_model_pref, &r)) { snprintf(err, (size_t)errlen, "Sound Canvas ROMs not found in %s", arg); free(s); return NULL; }
+        const char *wave[3] = {r.wave[0], r.wave[1], r.wave[2]};
+        s->src_rate = sc55_open_files(r.rom1, r.rom2, wave, r.smrom, r.mk1, err, errlen);
         if (!s->src_rate) { free(s); return NULL; }
         sc55_in_use = 1;
         {   /* kernel in input samples: cut-off just below the output's Nyquist */
@@ -208,9 +205,7 @@ Synth *synth_open(int kind, const char *arg, int rate, int rev0, char *err, int 
             s->lpf_a = sc55_filter_hz > 0 ? 1.0 - exp(-2 * M_PI * sc55_filter_hz / rate) : 1.0;
             s->dc_r = 1.0 - 2 * M_PI * 5.0 / rate;     /* high-pass at 5 Hz */
         }
-        const char *b = strrchr(arg, '/'); const char *b2 = strrchr(arg, '\\');
-        if (b2 > b) b = b2;
-        snprintf(s->name, sizeof s->name, "Sound Canvas emulation (Nuked-SC55, %s)", b ? b + 1 : arg);
+        snprintf(s->name, sizeof s->name, "Sound Canvas emulation (Nuked-SC55, %s)", r.name);
         return s;
 #endif
     }
