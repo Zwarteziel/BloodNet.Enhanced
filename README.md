@@ -14,7 +14,7 @@ well as current GOG / Steam-installations.
 
 1. Unzip `BloodNet-Enhanced-1.0.0.zip` into the folder of the installed game
    (the folder with BLOODNET.COM and BLOODNET.CFG), such as or GOG's
-   installation folder), or into the top folder of the Steam version, e.g.:
+   installation folder, or into the top folder of the Steam version, e.g.:
    (`steamapps\common\BloodNet`).
 2. Start `BloodNet-Enhanced.exe`.
 3. (optional) You can set an alternative directory with `gamedir=` in the .ini-file.
