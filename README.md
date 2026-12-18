@@ -4,7 +4,7 @@
 
 Version 1.0.0
 
-In 1993, MicroProse released BloodNet, a role-playing game that told a gothic vampire story in a cyberpunk setting. This version allows you to play the game on a modern Windows without the need for DOSBox. It provides a VGA-CRT shader for an authentic look and offers several options regarding the game's music, including the option to use tracks from the Amiga version. You need your own copy of the game, the ROM-files for devices such as the Roland SC-55 and the Amiga music.
+In 1993, MicroProse released BloodNet, a role-playing game that told a gothic vampire story in a cyberpunk setting. This version allows you to play the game on a modern Windows without the need for DOSBox. It provides a VGA-CRT shader for an authentic look and offers several options regarding the game's music, including the option to use tracks from the Amiga version. This version does not include game, ROM, or Amiga music.
 
 
 ## Installation
