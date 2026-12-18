@@ -99,6 +99,90 @@ static const struct {
     {"WIN",   "win",       {"victory", "won", "winner"},                                         4,  5,  35407,  35540},
     {"INC",   "inc",       {NULL},                                                               4,  2,  30720,  30840},
 };
+/* The recordings known (a soundtrack release, "01_Intro.mp3" ...): the
+ * length and an FNV-1a hash of their audio, without the tags (ID3v2, ID3v1,
+ * APEv2) and the encoder's Info frame, so they are found whatever they are
+ * called and however they are tagged. */
+static const struct { long len; uint64_t hash; int song; } known_mp3[] = {
+    {4191216, 0xcb63939468acbe77ULL, 0},  /* 01_Intro */
+    { 825456, 0x472b80a2665714b4ULL, 9},  /* 02_Transformation: drac */
+    {4777440, 0xcf6dbca74549915cULL, 1},  /* 03_Character Generation */
+    {6448176, 0xb65eafb899911347ULL, 2},  /* 04_In-Game Music #1: genmusic1 */
+    {3251952, 0x9bf7c89febe994ccULL, 3},  /* 05_In-Game Music #2: genmusic2 */
+    {1670736, 0xbc4d34cbf2a5d097ULL, 5},  /* 06_In-Game Music #3: genmusic4 */
+    {1103520, 0xc871fff851150bafULL, 6},  /* 07_In-Game Music #4: genmusic5 */
+    {3633192, 0x04a1d7f8ab971460ULL, 4},  /* 08_Cyberspace: genmusic3 */
+    {6567840, 0xea6fa9260c319680ULL, 7},  /* 09_Combat */
+    {2012112, 0x23e1d05ee04a5ceeULL, 12}, /* 10_Inc */
+    { 441168, 0xb736e064ae80610dULL, 10}, /* 11_Turn */
+    {1078224, 0xf38a28c488e86698ULL, 11}, /* 12_Win */
+    { 474480, 0x32e65a05c1e63ecfULL, 8},  /* 13_Death */
+};
+
+/* where an MP3's audio is: without its tags and the Info/Xing/VBRI frame */
+static int mp3_audio(FILE *f, long *a, long *b) {
+    unsigned char h[32];
+    fseek(f, 0, SEEK_END); *b = ftell(f); *a = 0;
+    fseek(f, 0, SEEK_SET);
+    while (fread(h, 1, 10, f) == 10 && !memcmp(h, "ID3", 3)) {
+        long n = (long)(h[6] & 127) << 21 | (h[7] & 127) << 14 | (h[8] & 127) << 7 | (h[9] & 127);
+        *a += 10 + n + ((h[5] & 0x10) ? 10 : 0);
+        fseek(f, *a, SEEK_SET);
+    }
+    for (int again = 1; again && *b - *a > 128; ) {
+        again = 0;
+        fseek(f, *b - 128, SEEK_SET);
+        if (fread(h, 1, 3, f) == 3 && !memcmp(h, "TAG", 3)) { *b -= 128; again = 1; continue; }
+        fseek(f, *b - 32, SEEK_SET);
+        if (fread(h, 1, 32, f) == 32 && !memcmp(h, "APETAGEX", 8)) {
+            long n = h[12] | h[13] << 8 | h[14] << 16 | (long)h[15] << 24;
+            *b -= n + ((h[23] & 0x80) ? 32 : 0); again = 1;
+        }
+    }
+    unsigned char fh[4];
+    fseek(f, *a, SEEK_SET);
+    if (fread(fh, 1, 4, f) == 4 && fh[0] == 0xFF && (fh[1] & 0xE0) == 0xE0) {
+        static const int br1[16] = {0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0};
+        static const int br2[16] = {0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 0};
+        static const int sr[4] = {44100, 48000, 32000, 0};
+        int ver = (fh[1] >> 3) & 3, layer = (fh[1] >> 1) & 3, bri = fh[2] >> 4, sri = (fh[2] >> 2) & 3, pad = (fh[2] >> 1) & 1;
+        if (layer == 1 && bri && bri < 15 && sri < 3) {   /* layer III */
+            int rate = sr[sri] >> (ver == 3 ? 0 : ver == 2 ? 1 : 2), kbps = ver == 3 ? br1[bri] : br2[bri];
+            long len = (ver == 3 ? 144000L : 72000L) * kbps / rate + pad;
+            unsigned char fr[200]; size_t k = fread(fr, 1, sizeof fr, f);
+            for (size_t i = 0; i + 4 <= k; i++)
+                if (!memcmp(fr + i, "Xing", 4) || !memcmp(fr + i, "Info", 4) || !memcmp(fr + i, "VBRI", 4)) { *a += len; break; }
+        }
+    }
+    return *b > *a ? 0 : -1;
+}
+/* the song of a known recording, else -1 (only hashed when the length fits) */
+static int song_by_hash(const char *path) {
+    FILE *f = fopen(path, "rb");
+    long a, b; int s = -1;
+    if (!f) return -1;
+    if (!mp3_audio(f, &a, &b)) {
+        int cand = 0;
+        for (size_t i = 0; i < sizeof known_mp3 / sizeof known_mp3[0]; i++) cand |= known_mp3[i].len == b - a;
+        if (cand) {
+            uint64_t h = 1469598103934665603ULL;
+            static unsigned char buf[65536];
+            long left = b - a;
+            fseek(f, a, SEEK_SET);
+            while (left > 0) {
+                size_t k = fread(buf, 1, left > (long)sizeof buf ? sizeof buf : (size_t)left, f);
+                if (!k) break;
+                for (size_t j = 0; j < k; j++) { h ^= buf[j]; h *= 1099511628211ULL; }
+                left -= (long)k;
+            }
+            for (size_t i = 0; i < sizeof known_mp3 / sizeof known_mp3[0]; i++)
+                if (known_mp3[i].len == b - a && known_mp3[i].hash == h) s = known_mp3[i].song;
+        }
+    }
+    fclose(f);
+    return s;
+}
+
 const char *bn_amiga_song_name(int i) { return i >= 0 && i < AMIGA_SONGS ? song[i].amiga : ""; }
 
 /* a file name reduced to lower-case letters and digits, without the
@@ -147,7 +231,7 @@ static int song_by_content(const char *path) {
 
 int bn_amiga_scan(const char *dir, char (*paths)[1024], char (*mp3)[1024]) {
     static char tmp[AMIGA_SONGS][1024], tmp3[AMIGA_SONGS][1024];
-    int by_content[AMIGA_SONGS] = {0};
+    int by_content[AMIGA_SONGS] = {0}, mp3_by_hash[AMIGA_SONGS] = {0};
     if (!paths) paths = tmp;
     if (!mp3) mp3 = tmp3;
     for (int i = 0; i < AMIGA_SONGS; i++) paths[i][0] = mp3[i][0] = 0;
@@ -160,9 +244,12 @@ int bn_amiga_scan(const char *dir, char (*paths)[1024], char (*mp3)[1024]) {
         if (stat(p, &st) || !S_ISREG(st.st_mode)) continue;
         files++;
         const char *x = strrchr(e->d_name, '.');
-        if (x && !strcasecmp(x, ".mp3")) {   /* a recording: by its name */
-            int s = song_by_name(e->d_name);
-            if (s >= 0 && !mp3[s][0] && !stream_test(p)) snprintf(mp3[s], 1024, "%s", p);
+        if (x && !strcasecmp(x, ".mp3")) {   /* a recording: a known one by its audio, else by its name */
+            int byhash = song_by_hash(p);
+            int s = byhash >= 0 ? byhash : song_by_name(e->d_name);
+            if (s < 0 || (mp3[s][0] && (mp3_by_hash[s] || byhash < 0)) || stream_test(p)) continue;
+            snprintf(mp3[s], 1024, "%s", p);
+            mp3_by_hash[s] = byhash >= 0;
             continue;
         }
         if (st.st_size < 256 || st.st_size > 2 * 1024 * 1024) continue;   /* the modules are 25-75 KB */

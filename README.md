@@ -116,10 +116,12 @@ width; 100 is hard left/right as on an Amiga.
 
 Recordings of the songs as MP3 work too, such as a soundtrack release
 (`01_Intro.mp3` ... `13_Death.mp3`): a song plays its module when there is
-one and else its MP3, so a folder may hold both. MP3s are recognised by their
-names (`Intro`, `Character Generation`, `In-Game Music #1` ... `#4`,
-`Cyberspace`, `Transformation`, `Combat`, `Inc`, `Turn`, `Win`, `Death`, or the
-module names). A recording holds a song once or twice and then fades out;
+one and else its MP3, so a folder may hold both. The recordings of the
+soundtrack release (`01_Intro.mp3` ... `13_Death.mp3`) are recognised by their
+audio (a hash without the tags), whatever they are called and however they
+are tagged; other MP3s by their names (`Intro`, `Character Generation`,
+`In-Game Music #1` ... `#4`, `Cyberspace`, `Transformation`, `Combat`, `Inc`,
+`Turn`, `Win`, `Death`, or the module names). A recording holds a song once or twice and then fades out;
 BloodNet Enhanced repeats it at the song's length instead, at the sample where
 the recording matches its own start, so the repeat is seamless and the
 fade-out is not heard.
