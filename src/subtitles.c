@@ -16,8 +16,11 @@
  * When the game starts reading a speech file, the matching line is drawn in
  * a box like the diskette version's: next to Stark's portrait at the bottom
  * left for his lines, next to the other character's at the top right.
+ * On the core: the reads come from GameInfo.file_event (bn_subs_file_read in
+ * this file), the box is drawn by GameInfo.render_over.
  * GPL-3.0-or-later. */
 #include "machine.h"
+#include "bn.h"
 #include "subtitles.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -137,7 +140,7 @@ static void load_font(Subs *s, Machine *m) {
 }
 
 static void subs_load(Machine *m) {
-    Subs *s = m->subs;
+    Subs *s = S.subs;
     s->loaded = 1;
     load_tf(s, m, 0, "BLOODNET/DATA/LAURA.TF");
     load_tf(s, m, 1, "BLOODNET/DATA/JOHN.TF");
@@ -227,7 +230,7 @@ void subs_destroy(Subs *s) {
 }
 
 void subs_tfd_read(Machine *m, uint32_t pos, const uint8_t *buf, uint32_t n) {
-    Subs *s = m->subs; (void)pos;
+    Subs *s = S.subs; (void)pos;
     if (!s) return;
     s->nrecent = 0;
     for (uint32_t i = 0; i + 18 <= n && s->nrecent < 64; i += 18) s->recent[s->nrecent++] = w16(buf + i);
@@ -239,8 +242,8 @@ static int cmp_voc(const void *a, const void *b) {
 }
 
 void subs_speech_read(Machine *m, uint32_t pos, const uint8_t *buf, uint32_t n, uint32_t file_size) {
-    Subs *s = m->subs;
-    if (!s || !m->subtitles) return;
+    Subs *s = S.subs;
+    if (!s) return;
     if (pos == 0 && n >= 6) { s->dir_pos = d32(buf + 2); return; }
     if (pos == s->dir_pos && s->dir_pos) {
         if (!s->loaded) subs_load(m);
@@ -256,7 +259,7 @@ void subs_speech_read(Machine *m, uint32_t pos, const uint8_t *buf, uint32_t n, 
         (void)file_size;
         return;
     }
-    if (!s->ok || !s->nvoc) return;
+    if (!s->ok || !s->nvoc || !S.subtitles) return;
     /* the start of a speech file? */
     int lo = 0, hi = s->nvoc - 1, f = -1;
     while (lo <= hi) { int mid = (lo + hi) / 2; if (s->voc[mid].off == pos) { f = mid; break; } if (s->voc[mid].off < pos) lo = mid + 1; else hi = mid - 1; }
@@ -305,7 +308,7 @@ void subs_speech_read(Machine *m, uint32_t pos, const uint8_t *buf, uint32_t n, 
     double dur = (v->size > 64 ? v->size - 32 : v->size) / rate;
     /* who speaks */
     const Rec *r = find_rec(s, letter, num);
-    double now = machine_now(m);
+    double now = m->time_us;
     s->player = r && r->type == 1;
     s->name[0] = 0;
     if (s->player) snprintf(s->name, sizeof s->name, "Ransom Stark");
@@ -389,9 +392,9 @@ static void draw_box(uint32_t *px, int W, int H, int x0, int y0, int x1, int y1)
 }
 
 void subs_draw(Machine *m, uint32_t *px, int W, int H) {
-    Subs *s = m->subs;
-    if (!s || !s->active || !m->subtitles || W != 320 || H != 200) return;
-    double now = machine_now(m);
+    Subs *s = S.subs;
+    if (!s || !s->active || !S.subtitles || W != 320 || H != 200) return;
+    double now = m->time_us;
     /* the speech has stopped (skipped) or its time is over */
     if (!m->sb_dma_on || m->sb_paused) { if (s->dma_off_since < 0) s->dma_off_since = now; }
     else s->dma_off_since = -1;
@@ -438,15 +441,29 @@ void subs_draw(Machine *m, uint32_t *px, int W, int H) {
     for (int i = 0; i < cnt; i++, y += lh) draw_text(s, px, W, H, x0 + 11, y, t + ls[first + i], ln[first + i], TEXT_RGB);
 }
 
-/* testing: act as if the game started speech file 'name' (e.g. "L464") */
-void subs_debug_play(Machine *m, const char *name) {
-    Subs *s = m->subs;
-    if (!s || !s->nvoc || !m->have_iso) return;
-    int e = iso_find(&m->iso, "BLOODNET/SOUND/SPEECH.SL");
-    for (int i = 0; i < s->nvoc && e >= 0; i++) if (!strcasecmp(s->voc[i].name, name)) {
-        static uint8_t buf[4096];
-        uint32_t n = iso_read(&m->iso, e, s->voc[i].off, buf, sizeof buf);
-        subs_speech_read(m, s->voc[i].off, buf, n, 0);
-        return;
-    }
+/* After a read (GameInfo.file_event, FILE_READ) of SPEECH.SL or BN.TFD: the
+ * game's registers are still those of the call, so DS:DX is the buffer and
+ * BX the handle; the bytes are copied out of the game's memory. */
+void bn_subs_file_read(Machine *m, const char *path, unsigned done) {
+    const char *b = strrchr(path, '\\'); const char *b2 = strrchr(path, '/');
+    if (b2 > b) b = b2;
+    b = b ? b + 1 : path;
+    int speech = !strcasecmp(b, "SPEECH.SL"), tfd = !strcasecmp(b, "BN.TFD");
+    if ((!speech && !tfd) || !S.subs || !done) return;
+    CPU *c = &m->cpu;
+    int h = CPU_W(c, BX);
+    if (h < 0 || h >= MAX_FILES || !m->files[h].used) return;
+    DosFile *f = &m->files[h];
+    uint32_t after = f->iso_entry >= 0 ? f->pos : (uint32_t)ftell(f->f);
+    uint32_t pos = after - done;
+    uint32_t addr = ((uint32_t)c->s[DS] << 4) + CPU_W(c, DX);
+    static uint8_t buf[65536 * 2];
+    /* the start of a speech file needs only its header; the directory all */
+    uint32_t n = done;
+    if (speech && pos != S.subs->dir_pos && n > 4096) n = 4096;
+    if (n > sizeof buf) n = sizeof buf;
+    for (uint32_t i = 0; i < n; i++) buf[i] = mem_rb(c, addr + i);
+    if (speech) {
+        subs_speech_read(m, pos, buf, n, f->iso_entry >= 0 ? m->iso.e[f->iso_entry].size : 0);
+    } else subs_tfd_read(m, pos, buf, n);
 }

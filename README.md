@@ -1,19 +1,22 @@
 # BloodNet Enhanced
 
-Version 0.2.0 (phase 2: MIDI music on an MT-32 or Sound Canvas, emulated or real)
+Version 0.6.0
 
-Play **BloodNet** (MicroProse, 1994), the MS-DOS CD version, on modern
-Windows without installing DOSBox. You need your own copy of the game: the
-installed game folder (`BLOODNET.COM`, `BLOODNET.CFG`, `SAVE`, ...) and the
-CD as an image file (`.iso`).
+Play **BloodNet** (MicroProse, 1994) on modern Windows without installing
+DOSBox. You need your own copy of the game: the installed game folder
+(`BLOODNET.COM`, `BLOODNET.CFG`, `SAVE`, ...), and for the CD version the CD
+as an image file.
 
-The original programs run unchanged inside a small PC emulation layer made
-for this game: an 80386 in real mode, DOS 5 (with EXEC, so the launcher can
-start the intro, the character generator and the game), expanded memory
-(EMS 4.0), a CD-ROM drive read straight from the image (MSCDEX), VGA, mouse,
-Sound Blaster Pro (DSP 3.02 with DMA) and AdLib (Nuked-OPL3). SDL3 handles the
-window, scaling and sound. The CRT shaders and the presentation code come
-from Blade Warrior Enhanced (DOSBox Staging 0.83 shaders).
+The original programs run unchanged on
+[ZWZ.DOS.Enhanced.Core](https://github.com/Zwarteziel/ZWZ.DOS.Enhanced.Core),
+the PC emulation shared by the Enhanced versions of Battlehawks 1942, Their
+Finest Hour, Secret Weapons of the Luftwaffe, Blade Warrior and Shadow
+Sorcerer: an 80386 in real mode, DOS 5 (with EXEC, so the launcher can start
+the intro, the character generator and the game), expanded memory (EMS 4.0),
+a CD-ROM drive read straight from the image (MSCDEX), VGA, mouse, Sound
+Blaster Pro (DSP 3.02 with DMA), AdLib (Nuked-OPL3) and an MPU-401 for the
+MIDI music. SDL3 handles the window, scaling and sound, with the CRT shaders
+of DOSBox Staging 0.83.
 
 ## Installation
 
@@ -24,9 +27,14 @@ from Blade Warrior Enhanced (DOSBox Staging 0.83 shaders).
 3. Start `BloodNet-Enhanced.exe`.
 
 On first start the program writes `bloodnet-enhanced.ini` next to the exe,
-with a short explanation of every setting. The sound and music cards are the
-ones chosen with the game's own `SETUP` (`BLOODNET.CFG`); Sound Blaster at
-220h, IRQ 7, DMA 1 is emulated.
+with a short explanation of every setting; an ini file of an older version is
+brought up to date (your values are kept; `cycles=` becomes `mips=`). The
+game's sound effects use the emulated Sound Blaster Pro at 220h, IRQ 7, DMA 1;
+the music card is chosen with `music=` (below), so the game's own `SETUP`
+need not be run. `sound=off` switches all sound off (the speech and the music
+too; an old ini file's `sound=0` stays off, and a message at the start says
+so); `sound=on` switches it on. `bloodnet-enhanced.log` next to the exe says
+which version, CD image, music and ROM files were found.
 
 ## Versions
 
@@ -37,8 +45,9 @@ bought in the 1990s or from GOG:
   needs no CD. The game shows its own text boxes, so subtitles do not apply.
 - **CD version**: needs the CD as an image file: an `.iso`, a cue sheet with
   its image (`.cue`/`.bin`), or GOG's `Bloodnet.bdn` with `Bloodnet.gog` (a raw
-  2352-byte image). It is found next to the exe, in the game folder, the folder
-  above it, or a folder `CD` one or two levels up; or set `cd_image=`.
+  2352-byte image). It is found next to the exe, in the game folder or a folder
+  inside it, the folder above it, or a folder `CD` one or two levels up; or set
+  `cd_image=`.
 - **GOG**: when the game folder has a `cloud_saves` folder, it is used the way
   GOG's DOSBox uses it: saves and changed settings go there, and files there
   are read before those of the game folder. Saves are shared with GOG's own
@@ -49,16 +58,16 @@ says which version and CD image it found.
 
 ## Music
 
-`music=` in the `[music]` section of the ini file chooses the music the game
-plays; BloodNet Enhanced tells the game it has that card, so the game's own
-SETUP need not be run again:
+`music=` in the `[game]` section of the ini file chooses the music the game
+plays; BloodNet Enhanced tells the game it has that card (in memory only:
+`BLOODNET.CFG` is not changed), so the game's own SETUP need not be run again:
 
 | `music=` | Music | Played by |
 |---|---|---|
-| `mt32` (default) | for the Roland MT-32 ("Roland LAPC-1") | `mt32_device=` |
+| `adlib` (default) | FM synthesis (Sound Blaster) | the emulated OPL |
+| `mt32` | for the Roland MT-32 ("Roland LAPC-1") | `mt32_device=` |
 | `gm` | General MIDI / GS ("Roland SCC-1") | `gm_device=` |
-| `adlib` | FM synthesis (Sound Blaster) | the emulated OPL |
-| `amiga` | the Amiga version's music (OctaMED modules) | libxmp |
+| `amiga` | the Amiga version's music (OctaMED modules or MP3s) | libxmp / dr_mp3 |
 | `none` | no music | |
 | `game` | as chosen in the game's SETUP | |
 
@@ -67,7 +76,18 @@ SETUP need not be run again:
 files. The ROM folders are laid out as for DOSBox Staging: `mt32-roms` and
 `soundcanvas-roms` (one folder per model, `soundcanvas_model=`, default
 `SC-55-v1.21`). They are found next to the exe, in the game folder and the two
-folders above it, and in DOSBox Staging's folder (`%LOCALAPPDATA%\DOSBox`).
+folders above it, and in DOSBox Staging's folder (`%LOCALAPPDATA%\DOSBox`), or
+set `mt32_roms=` and `soundcanvas_roms=`. When the ROM files or the MIDI port
+are not found, the game plays its AdLib music (the log says why).
+
+Each kind of music goes to the synth it was written for: the LAPC-1 music to
+the MT-32/CM-32L, the SCC-1 music to the Sound Canvas, as with the real cards.
+(The two differ in more than sound: the game picks other instruments for
+each.) The emulated Sound Canvas is limited to 16 kHz like the real unit and
+has its analog output filter, a first-order low-pass at 11 kHz as in DOSBox
+Staging; `soundcanvas_filter=off` (or a cut-off in Hz) changes that.
+`music_volume=` (percent) sets the volume of the emulated MT-32, Sound Canvas
+and Amiga music.
 
 `mt32_model=cm32l` (default) makes Munt emulate a CM-32L when `CM32L_CONTROL.ROM`
 and `CM32L_PCM.ROM` are in `mt32-roms`: the CM-32L is the same synth as the
@@ -96,6 +116,18 @@ which song it loaded from MUSIC.ML and when it stops; that song's module plays
 and repeats instead. `amiga_separation=` (0-100, default 70) sets the stereo
 width; 100 is hard left/right as on an Amiga.
 
+Recordings of the songs as MP3 work too, such as a soundtrack release
+(`01_Intro.mp3` ... `13_Death.mp3`): a song plays its module when there is
+one and else its MP3, so a folder may hold both. The recordings of the
+soundtrack release (`01_Intro.mp3` ... `13_Death.mp3`) are recognised by their
+audio (a hash without the tags), whatever they are called and however they
+are tagged; other MP3s by their names (`Intro`, `Character Generation`,
+`In-Game Music #1` ... `#4`, `Cyberspace`, `Transformation`, `Combat`, `Inc`,
+`Turn`, `Win`, `Death`, or the module names). A recording holds a song once or twice and then fades out;
+BloodNet Enhanced repeats it at the song's length instead, at the sample where
+the recording matches its own start, so the repeat is seamless and the
+fade-out is not heard.
+
 | MUSIC.ML (ROL-/SCC-/ADL-) | Amiga module |
 |---|---|
 | INT0 | intro |
@@ -104,9 +136,8 @@ width; 100 is hard left/right as on an Amiga.
 | COMB | combat |
 | DEATH, DRAC, TURN, WIN, INC | death, drac, turn, win, inc |
 
-`BloodNet-Enhanced.exe --setup` runs the game's own SETUP.
-
 ## Subtitles
+
 
 The CD version speaks its dialogue but dropped the diskette version's text
 boxes. With `subtitles=1` (`[game]`, default; Ctrl+F7) each spoken line is
@@ -136,29 +167,55 @@ All keys of the original work. Added:
 | Alt+Enter or F11 | Full screen on/off |
 | F12 | Screenshot (`bloodnetNNNN.bmp`) |
 | Ctrl+F6 | CRT shader on/off (saved) |
-| Ctrl+F7 | Subtitles on/off (saved) |
+| Ctrl+F7 | Subtitles on/off (CD version, saved) |
 | Ctrl+F11 / Ctrl+F12 | Slower / faster emulated PC (saved) |
+| Ctrl+F9 | Speed, frame rate and CPU speed in the picture (they are always in the title bar) |
 
 The Windows mouse drives the game's own pointer, which stays under the
-Windows pointer.
+Windows pointer. A gamepad works too: the left stick as the arrow keys, the
+right stick moves the pointer, A and B are the mouse buttons, Y is Space,
+Start is Enter and Back is Esc (`[gamepad]` in the ini file).
+
+## Changes
+
+- **0.6.0**: runs on ZWZ.DOS.Enhanced.Core instead of its own emulation layer.
+  The Amiga music can also be MP3 recordings. The emulated Sound Canvas has
+  started before the game, so its first notes are on time.
+  The CD image is also found in a folder inside the game folder. AdLib is now the default music. The emulated
+  Sound Canvas is band-limited and filtered like the real unit
+  (`soundcanvas_filter=`). Gamepad support from the core. `mips=` instead of
+  `cycles=`.
+- **0.5.0 and earlier**: MIDI music on an MT-32 or Sound Canvas (emulated or
+  real), the Amiga version's music, subtitles for the CD version's speech, the
+  diskette and CD versions with GOG's images and cloud saves.
 
 ## Building
 
-Cross-compiled on Linux with mingw-w64, a static SDL3 (3.4) and a static
-libmt32emu from Munt (https://github.com/munt/munt, `mt32emu`, built with CMake
-and `-Dlibmt32emu_SHARED=OFF`) and a static libxmp
-(https://github.com/libxmp/libxmp, CMake with `-DBUILD_SHARED=OFF`). The Nuked-SC55 core is in
-`third_party/nuked-sc55`, adapted to run without SDL2 (`sc55_api.inc`).
+The PC emulation (processor, BIOS and DOS, VGA, sound cards, the MIDI synths,
+the frontend and the CRT shaders) is
+[ZWZ.DOS.Enhanced.Core](https://github.com/Zwarteziel/ZWZ.DOS.Enhanced.Core),
+in `core/` (a git subtree). This repository holds the game profile
+(`src/game.c`: settings, version and CD detection, the music choice) and the
+music modules (`src/music.c`: the music card in BLOODNET.CFG, MUSIC.ML and the
+Amiga music).
 
-    ./build.sh            # Windows exe in build/win
-    make -f headless.mk   # headless test runner in build (Linux)
+Cross-compiled on Linux with mingw-w64, a static SDL3 and static libraries of
+Munt (https://github.com/munt/munt, `mt32emu`, CMake with
+`-Dlibmt32emu_SHARED=OFF`) and libxmp (https://github.com/libxmp/libxmp, CMake
+with `-DBUILD_SHARED=OFF`); the core holds Nuked-OPL3 and Nuked-SC55. See
+`build.sh`, which also builds the headless test runner:
 
-`tools/headless.c` runs the game without a window from a script of key
-presses, mouse moves and screenshots. `tests/difftest.py` compares the CPU
-with Unicorn (QEMU) on random instructions.
+    ./build.sh            # Windows exe in build/win, test runner build/headless
+
+`build/headless <gamedir> <ms> <script>` runs the game without a window from a
+script with key presses, mouse moves and screenshots (see
+`core/tools/headless.c`); `LWAC_SET="music=mt32;mt32_roms=/path"` sets the
+game's settings as in the ini file. The core's regression tests
+(`core/tests/regress`) include BloodNet. To update the core:
+`git subtree pull --prefix=core https://github.com/Zwarteziel/ZWZ.DOS.Enhanced.Core main --squash`.
 
 ## Licence
 
 GPL-3.0-or-later. Nuked-OPL3 (LGPL-2.1+), Nuked-SC55 (GPL-2.0-or-later),
 Munt (LGPL-2.1+), libxmp (MIT) and the DOSBox Staging shaders keep their own licences, see
-`third_party`. BloodNet itself and the ROM files are not included.
+`core/third_party`. BloodNet itself and the ROM files are not included.

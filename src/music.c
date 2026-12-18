@@ -1,349 +1,189 @@
-/* BloodNet Enhanced - MIDI synthesizers: Munt (MT-32), Nuked-SC55 (Sound
- * Canvas) and real MIDI ports (Windows, winmm). GPL-3.0-or-later. */
-#include "music.h"
-#include <stdio.h>
+/* BloodNet Enhanced - the music: which card the game is told it has, and
+ * the Amiga version's music in place of the DOS music. GPL-3.0-or-later.
+ *
+ * BLOODNET.CFG, byte 11: the music card (0 none, 1 Roland SCC-1 (GM/GS),
+ * 2 Roland LAPC-1 (MT-32), 3 Wave Blaster, 4 AdLib, 5 Sound Blaster FM,
+ * 6 Covox, 7 Pro AudioSpectrum). The profile changes it as the game reads
+ * the file (music= in the ini file), so the file itself stays as it is.
+ *
+ * MUSIC.ML: a word (number of songs), a dword (offset of the directory),
+ * the MIDI files, and the directory: per song a dword offset and an 8-byte
+ * name ("ROL-GEN2", "SCCDEATH", "ADL-INT0": three versions of 13 songs). The
+ * game reads the header, the directory and then one whole song; with
+ * music=amiga the Amiga module of that song plays instead, repeated until
+ * the game's music driver stops the music. Without the module, a recording
+ * of it as MP3 plays (as a soundtrack release has them: "08_Cyberspace.mp3"),
+ * repeated at the song's length, so the fade-out at the end is not heard. */
+#include <ctype.h>
+#include <dirent.h>
 #include <stdlib.h>
 #include <string.h>
-#include <mt32emu.h>
-#include <xmp.h>
-#include <dirent.h>
-#include <ctype.h>
+#include <strings.h>
 #include <sys/stat.h>
-#ifdef _WIN32
-#include <windows.h>
-#include <mmsystem.h>
-#endif
+#include "bn.h"
+#include "hle.h"
 
-/* the Nuked-SC55 core (third_party/nuked-sc55, C++ with C linkage) */
-int sc55_open(const char *dir, char *err, int errlen);
-void sc55_midi(const unsigned char *b, int n);
-int sc55_render(short *out, int frames);
-
-#define QUEUE 4096
-typedef struct { double t; int len; uint8_t data[512]; } Event;
-
-struct Synth {
-    int kind;
-    char name[160];
-    int rate;
-    /* Munt */
-    mt32emu_context mt;
-    /* SC-55: its own rate, resampled linearly */
-    int src_rate; double src_pos; short src_prev[2], src_cur[2];
-    int sc55_started;
-    /* Amiga modules (libxmp) */
-    xmp_context xmp; char (*paths)[1024]; char song[16];
-    int loaded, playing;
-    double off_t; int off_mask;   /* all-notes-off messages seen close together */
-#ifdef _WIN32
-    /* real port */
-    HMIDIOUT out;
-    HANDLE thread; CRITICAL_SECTION lock; volatile int quit;
-    Event *q; int q_head, q_tail;
-    double emu_ref, wall_ref;     /* emulated us <-> wall ms */
-    int rev0; int sysex_delay_ms;
-    uint8_t long_buf[1024];
-#endif
-};
-
-int synth_kind(const Synth *s) { return s ? s->kind : SYNTH_NONE; }
-const char *synth_name(const Synth *s) { return s ? s->name : ""; }
-
-#ifdef _WIN32
-static double wall_ms(void) {
-    static LARGE_INTEGER f; LARGE_INTEGER c;
-    if (!f.QuadPart) QueryPerformanceFrequency(&f);
-    QueryPerformanceCounter(&c);
-    return (double)c.QuadPart * 1000.0 / (double)f.QuadPart;
+/* ------------------------------------------------------------------ reads */
+static const char *base_name(const char *p) {
+    const char *b = p;
+    for (; *p; p++) if (*p == '\\' || *p == '/' || *p == ':') b = p + 1;
+    return b;
 }
-static void port_send(Synth *s, const Event *e) {
-    if (e->data[0] == 0xF0) {
-        MIDIHDR h; memset(&h, 0, sizeof h);
-        memcpy(s->long_buf, e->data, (size_t)e->len);
-        h.lpData = (LPSTR)s->long_buf; h.dwBufferLength = (DWORD)e->len;
-        if (midiOutPrepareHeader(s->out, &h, sizeof h) == MMSYSERR_NOERROR) {
-            midiOutLongMsg(s->out, &h, sizeof h);
-            for (int i = 0; i < 500 && !(h.dwFlags & MHDR_DONE); i++) Sleep(1);
-            midiOutUnprepareHeader(s->out, &h, sizeof h);
-        }
-        /* a first-generation MT-32 needs time to digest a SysEx message;
-         * without it: "Exc. Buffer overflow" and wrong sounds */
-        if (s->rev0) Sleep((DWORD)s->sysex_delay_ms);
-    } else {
-        DWORD m = e->data[0] | (e->len > 1 ? e->data[1] << 8 : 0) | (e->len > 2 ? e->data[2] << 16 : 0);
-        midiOutShortMsg(s->out, m);
-    }
-}
-static DWORD WINAPI port_thread(LPVOID arg) {
-    Synth *s = arg;
-    const double latency = 40.0;   /* ms: smooths out the emulation running in bursts */
-    while (!s->quit) {
-        EnterCriticalSection(&s->lock);
-        if (s->q_head == s->q_tail) { LeaveCriticalSection(&s->lock); Sleep(1); continue; }
-        Event e = s->q[s->q_head];
-        double due = s->wall_ref + (e.t - s->emu_ref) / 1000.0 + latency;
-        double now = wall_ms();
-        if (now < due && due - now < 1000.0) { LeaveCriticalSection(&s->lock); Sleep(due - now > 2 ? 2 : 1); continue; }
-        s->q_head = (s->q_head + 1) % QUEUE;
-        LeaveCriticalSection(&s->lock);
-        port_send(s, &e);
-    }
-    return 0;
-}
-#endif
+static uint32_t rd32(const uint8_t *b) { return b[0] | b[1] << 8 | b[2] << 16 | (uint32_t)b[3] << 24; }
 
-void synth_list_ports(char *out, int outsz) {
-    out[0] = 0;
-#ifdef _WIN32
-    UINT n = midiOutGetNumDevs();
-    int o = 0;
-    for (UINT i = 0; i < n; i++) {
-        MIDIOUTCAPSA caps;
-        if (midiOutGetDevCapsA(i, &caps, sizeof caps) == MMSYSERR_NOERROR)
-            o += snprintf(out + o, (size_t)(outsz - o > 0 ? outsz - o : 0), "%s\"%s\"", o ? ", " : "", caps.szPname);
-    }
-#endif
-}
+static void song_start(Machine *m, const char *name);
 
-static int contains_ci(const char *hay, const char *needle) {
-    size_t n = strlen(needle);
-    for (; *hay; hay++) {
-        size_t i = 0;
-        while (i < n && hay[i] && ((hay[i] | 32) == (needle[i] | 32))) i++;
-        if (i == n) return 1;
+/* After a read (GameInfo.file_event, FILE_READ): the game's registers are
+ * still those of the call, so DS:DX is the buffer and BX the handle. */
+void bn_file_read(Machine *m, const char *path, unsigned done) {
+    const char *b = base_name(path);
+    int is_cfg = !strcasecmp(b, "BLOODNET.CFG"), is_ml = !strcasecmp(b, "MUSIC.ML");
+    if (!is_cfg && !is_ml) return;
+    CPU *c = &m->cpu;
+    int h = CPU_W(c, BX);
+    if (h < 0 || h >= MAX_FILES || !m->files[h].used) return;
+    DosFile *f = &m->files[h];
+    uint32_t after = f->iso_entry >= 0 ? f->pos : (uint32_t)ftell(f->f);
+    uint32_t pos = after - done;
+    uint32_t buf = ((uint32_t)c->s[DS] << 4) + CPU_W(c, DX);
+    if (is_cfg) {
+        if (S.cfg_music >= 0 && pos <= 11 && pos + done > 11) mem_wb(c, buf + 11 - pos, (uint8_t)S.cfg_music);
+        return;
     }
-    return 0;
-}
-
-static int mt32_model_pref;   /* 0 = CM-32L if present, 1 = MT-32 */
-void synth_set_mt32_model(int mt32) { mt32_model_pref = mt32 ? 1 : 0; }
-
-Synth *synth_open(int kind, const char *arg, int rate, int rev0, char *err, int errlen) {
-    Synth *s = calloc(1, sizeof *s);
-    s->kind = kind; s->rate = rate;
-    err[0] = 0;
-    if (kind == SYNTH_MT32EMU) {
-        mt32emu_report_handler_i rh = {0};
-        s->mt = mt32emu_create_context(rh, NULL);
-        char p[1200];
-        int ok = 1;
-        /* a matching pair: CM-32L (= LAPC-1, what BloodNet was written for) or MT-32 */
-        static const char *sets[2][4] = {
-            {"CM32L_CONTROL.ROM", "cm32l_control.rom", "CM32L_PCM.ROM", "cm32l_pcm.rom"},
-            {"MT32_CONTROL.ROM", "mt32_control.rom", "MT32_PCM.ROM", "mt32_pcm.rom"}};
-        int have_c = 0, have_p = 0;
-        for (int k = 0; k < 2 && !(have_c && have_p); k++) {
-            const char **set = sets[mt32_model_pref == 1 ? 1 - k : k];
-            FILE *f; char c[1200] = "", q[1200] = "";
-            for (int i = 0; i < 2 && !c[0]; i++) { snprintf(p, sizeof p, "%s/%s", arg, set[i]); if ((f = fopen(p, "rb"))) { fclose(f); strcpy(c, p); } }
-            for (int i = 2; i < 4 && !q[0]; i++) { snprintf(p, sizeof p, "%s/%s", arg, set[i]); if ((f = fopen(p, "rb"))) { fclose(f); strcpy(q, p); } }
-            if (!c[0] || !q[0]) continue;
-            if (have_c || have_p) { mt32emu_free_context(s->mt); s->mt = mt32emu_create_context(rh, NULL); }
-            have_c = mt32emu_add_rom_file(s->mt, c) == MT32EMU_RC_ADDED_CONTROL_ROM;
-            have_p = mt32emu_add_rom_file(s->mt, q) == MT32EMU_RC_ADDED_PCM_ROM;
+    uint8_t hd[12];
+    if (pos == 0 && done >= 6) {
+        for (int i = 0; i < 6; i++) hd[i] = mem_rb(c, buf + i);
+        S.ml_dir_pos = rd32(hd + 2);
+        return;
+    }
+    if (pos == S.ml_dir_pos && pos) {
+        S.ml_n = 0;
+        for (uint32_t i = 0; i + 12 <= done && S.ml_n < 64; i += 12) {
+            for (int k = 0; k < 12; k++) hd[k] = mem_rb(c, buf + i + k);
+            S.ml_off[S.ml_n] = rd32(hd);
+            memcpy(S.ml_name[S.ml_n], hd + 4, 8); S.ml_name[S.ml_n][8] = 0;
+            S.ml_n++;
         }
-        if (!have_c || !have_p) { snprintf(err, (size_t)errlen, "MT-32 ROMs not found in %s", arg); ok = 0; }
-        if (ok) {
-            mt32emu_set_stereo_output_samplerate(s->mt, rate);
-            mt32emu_set_samplerate_conversion_quality(s->mt, MT32EMU_SRCQ_GOOD);
-            if (mt32emu_open_synth(s->mt) != MT32EMU_RC_OK) { snprintf(err, (size_t)errlen, "MT-32 emulation could not start"); ok = 0; }
-        }
-        if (!ok) { mt32emu_free_context(s->mt); free(s); return NULL; }
-        mt32emu_rom_info ri; mt32emu_get_rom_info(s->mt, &ri);
-        const char *rd = ri.control_rom_description ? ri.control_rom_description : "MT-32";
-        snprintf(s->name, sizeof s->name, "%s emulation (Munt, %s)", ri.control_rom_id && strstr(ri.control_rom_id, "cm32l") ? "CM-32L" : "MT-32", rd);
-        return s;
+        return;
     }
-    if (kind == SYNTH_SC55) {
-        static int sc55_in_use;
-        if (sc55_in_use) { snprintf(err, (size_t)errlen, "Sound Canvas emulation already in use"); free(s); return NULL; }
-        s->src_rate = sc55_open(arg, err, errlen);
-        if (!s->src_rate) { free(s); return NULL; }
-        sc55_in_use = 1;
-        const char *b = strrchr(arg, '/'); const char *b2 = strrchr(arg, '\\');
-        if (b2 > b) b = b2;
-        snprintf(s->name, sizeof s->name, "Sound Canvas emulation (Nuked-SC55, %s)", b ? b + 1 : arg);
-        return s;
+    for (int i = 0; i < S.ml_n; i++) if (S.ml_off[i] == pos) {
+        machine_logf(m, 1, "music: song %s\n", S.ml_name[i]);
+        if (S.amiga) song_start(m, S.ml_name[i]);
+        return;
     }
-    if (kind == SYNTH_AMIGA) {
-        s->paths = calloc(AMIGA_SONGS, sizeof *s->paths);
-        int n = synth_amiga_scan(arg, s->paths);
-        if (!n) { snprintf(err, (size_t)errlen, "no BloodNet Amiga modules in %s", arg); free(s->paths); free(s); return NULL; }
-        s->xmp = xmp_create_context();
-        snprintf(s->name, sizeof s->name, "Amiga music (libxmp, %d of %d modules)", n, AMIGA_SONGS);
-        return s;
-    }
-#ifdef _WIN32
-    if (kind == SYNTH_PORT) {
-        UINT n = midiOutGetNumDevs(), id = (UINT)-1;
-        for (UINT i = 0; i < n; i++) {
-            MIDIOUTCAPSA caps;
-            if (midiOutGetDevCapsA(i, &caps, sizeof caps) == MMSYSERR_NOERROR && contains_ci(caps.szPname, arg)) {
-                id = i; snprintf(s->name, sizeof s->name, "MIDI port \"%s\"", caps.szPname); break;
-            }
-        }
-        if (id == (UINT)-1) { snprintf(err, (size_t)errlen, "MIDI port \"%s\" not found", arg); free(s); return NULL; }
-        if (midiOutOpen(&s->out, id, 0, 0, CALLBACK_NULL) != MMSYSERR_NOERROR) { snprintf(err, (size_t)errlen, "MIDI port \"%s\" could not be opened (in use?)", arg); free(s); return NULL; }
-        s->rev0 = rev0; s->sysex_delay_ms = 40;
-        s->q = calloc(QUEUE, sizeof(Event));
-        InitializeCriticalSection(&s->lock);
-        s->wall_ref = wall_ms(); s->emu_ref = 0;
-        s->thread = CreateThread(NULL, 0, port_thread, s, 0, NULL);
-        return s;
-    }
-#else
-    (void)contains_ci; (void)rev0;
-    if (kind == SYNTH_PORT) { snprintf(err, (size_t)errlen, "MIDI ports are only available on Windows"); free(s); return NULL; }
-#endif
-    snprintf(err, (size_t)errlen, "no synthesizer");
-    free(s);
-    return NULL;
-}
-
-void synth_msg(Synth *s, const uint8_t *msg, int len, double t_us) {
-    if (!s || len <= 0) return;
-    switch (s->kind) {
-    case SYNTH_MT32EMU:
-        if (msg[0] == 0xF0) mt32emu_play_sysex(s->mt, msg, (mt32emu_bit32u)len);
-        else mt32emu_play_msg(s->mt, (mt32emu_bit32u)(msg[0] | (len > 1 ? msg[1] << 8 : 0) | (len > 2 ? msg[2] << 16 : 0)));
-        break;
-    case SYNTH_SC55:
-        sc55_midi(msg, len);
-        break;
-    case SYNTH_AMIGA:
-        /* the game's driver silences all 16 channels when the music stops */
-        if (len == 3 && (msg[0] & 0xF0) == 0xB0 && msg[1] == 123) {
-            if (t_us - s->off_t > 50000) s->off_mask = 0;
-            s->off_t = t_us; s->off_mask |= 1 << (msg[0] & 15);
-            if (s->off_mask == 0xFFFF && s->playing) { s->playing = 0; s->off_mask = 0; }
-        }
-        /* notes again after a stop: the music starts again */
-        if (len == 3 && (msg[0] & 0xF0) == 0x90 && msg[2] && s->loaded && !s->playing) {
-            xmp_restart_module(s->xmp); s->playing = 1;
-        }
-        break;
-#ifdef _WIN32
-    case SYNTH_PORT: {
-        if (len > 512) return;
-        EnterCriticalSection(&s->lock);
-        int nt = (s->q_tail + 1) % QUEUE;
-        if (nt != s->q_head) {
-            Event *e = &s->q[s->q_tail];
-            e->t = t_us; e->len = len; memcpy(e->data, msg, (size_t)len);
-            s->q_tail = nt;
-        }
-        LeaveCriticalSection(&s->lock);
-        break;
-    }
-#endif
-    default: (void)t_us; break;
-    }
-}
-
-void synth_render(Synth *s, int32_t *mix, int n, int vol) {
-    if (!s || n <= 0) return;
-    static short buf[8192 * 2];
-    if (s->kind == SYNTH_MT32EMU) {
-        while (n > 0) {
-            int k = n > 8192 ? 8192 : n;
-            mt32emu_render_bit16s(s->mt, buf, (mt32emu_bit32u)k);
-            for (int i = 0; i < k * 2; i++) mix[i] += buf[i] * vol / 100;
-            mix += k * 2; n -= k;
-        }
-    } else if (s->kind == SYNTH_AMIGA) {
-        if (!s->playing) return;
-        while (n > 0) {
-            int k = n > 8192 ? 8192 : n;
-            if (xmp_play_buffer(s->xmp, buf, k * 4, 0) != 0) { s->playing = 0; return; }
-            /* the modules are mastered much louder than the MIDI synths: about -10 dB */
-            for (int i = 0; i < k * 2; i++) mix[i] += buf[i] * vol * 32 / 10000;
-            mix += k * 2; n -= k;
-        }
-    } else if (s->kind == SYNTH_SC55) {
-        double step = (double)s->src_rate / s->rate;
-        for (int i = 0; i < n; i++) {
-            s->src_pos += step;
-            while (s->src_pos >= 1.0) {
-                s->src_pos -= 1.0;
-                s->src_prev[0] = s->src_cur[0]; s->src_prev[1] = s->src_cur[1];
-                sc55_render(s->src_cur, 1);
-            }
-            double f = s->src_pos;
-            int l = (int)(s->src_prev[0] + (s->src_cur[0] - s->src_prev[0]) * f);
-            int r = (int)(s->src_prev[1] + (s->src_cur[1] - s->src_prev[1]) * f);
-            mix[i * 2] += l * vol / 100; mix[i * 2 + 1] += r * vol / 100;
-        }
-    }
-}
-
-void synth_sync_clock(Synth *s, double t_us) {
-#ifdef _WIN32
-    if (s && s->kind == SYNTH_PORT) {
-        EnterCriticalSection(&s->lock);
-        s->emu_ref = t_us; s->wall_ref = wall_ms();
-        LeaveCriticalSection(&s->lock);
-    }
-#else
-    (void)s; (void)t_us;
-#endif
-}
-
-void synth_silence(Synth *s, double t_us) {
-    if (!s) return;
-    for (int ch = 0; ch < 16; ch++) {
-        uint8_t m1[3] = {(uint8_t)(0xB0 | ch), 123, 0}, m2[3] = {(uint8_t)(0xB0 | ch), 120, 0};
-        synth_msg(s, m1, 3, t_us); synth_msg(s, m2, 3, t_us);
-    }
-}
-
-void synth_close(Synth *s) {
-    if (!s) return;
-    if (s->kind == SYNTH_MT32EMU) { mt32emu_close_synth(s->mt); mt32emu_free_context(s->mt); }
-    if (s->kind == SYNTH_AMIGA) {
-        if (s->loaded) { xmp_end_player(s->xmp); xmp_release_module(s->xmp); }
-        xmp_free_context(s->xmp);
-        free(s->paths);
-    }
-#ifdef _WIN32
-    if (s->kind == SYNTH_PORT) {
-        for (int i = 0; i < 300 && s->q_head != s->q_tail; i++) Sleep(1);   /* let the last messages go out */
-        s->quit = 1;
-        WaitForSingleObject(s->thread, 1000);
-        midiOutReset(s->out);
-        midiOutClose(s->out);
-        DeleteCriticalSection(&s->lock);
-        free(s->q);
-    }
-#endif
-    free(s);
 }
 
 /* ------------------------------------------------------------------ Amiga */
-static int amiga_sep = 70;
-void synth_set_amiga(int separation) { amiga_sep = separation < 0 ? 0 : separation > 100 ? 100 : separation; }
-
 /* The 13 songs: the name in MUSIC.ML (without ROL-/SCC-/ADL-), the module's
- * name on the Amiga ("blood net - <name>.mmd1"), other names it may have, and
- * its fingerprint as libxmp sees it: order length, patterns, duration in ms.
- * The fingerprint finds a module whatever the file is called. */
+ * name on the Amiga ("blood net - <name>.mmd1"), other names it may have (the
+ * soundtrack's titles too: the third and fourth "In-Game Music" are
+ * genmusic4 and genmusic5, "Cyberspace" is genmusic3), its fingerprint as
+ * libxmp sees it (order length, patterns, duration in ms; it finds a module
+ * whatever the file is called), and the length of one pass of the song in a
+ * recording (an Amiga plays about 0.4% slower than libxmp). */
 static const struct {
-    const char *dos, *amiga, *alias[5];
-    int len, pat, ms;
-} amiga_song[AMIGA_SONGS] = {
-    {"INT0",  "intro",     {"title", "theme", "opening"},            16, 10, 117120},
-    {"CHAR",  "chargen",   {"character", "charactergen", "creation", "create"}, 18, 12, 138240},
-    {"GEN",   "genmusic1", {"gen1", "general1", "generic1", "music1", "game1"}, 12,  6, 112640},
-    {"GEN2",  "genmusic2", {"gen2", "general2", "generic2", "music2", "game2"},  5,  5,  38400},
-    {"GEN3",  "genmusic3", {"gen3", "general3", "generic3", "music3", "game3"},  8,  6,  51200},
-    {"GEN4",  "genmusic4", {"gen4", "general4", "generic4", "music4", "game4"},  3,  3,  27700},
-    {"GEN5",  "genmusic5", {"gen5", "general5", "generic5", "music5", "game5"},  4,  4,  35420},
-    {"COMB",  "combat",    {"fight", "battle"},                      14,  8, 107520},
-    {"DEATH", "death",     {"dead", "gameover", "die"},               1,  1,  17280},
-    {"DRAC",  "drac",      {"dracula"},                               4,  4,  28720},
-    {"TURN",  "turn",      {NULL},                                    2,  2,  15440},
-    {"WIN",   "win",       {"victory", "won", "winner"},              4,  5,  35407},
-    {"INC",   "inc",       {NULL},                                    4,  2,  30720},
+    const char *dos, *amiga, *alias[8];
+    int len, pat, ms, rec_ms;
+} song[AMIGA_SONGS] = {
+    {"INT0",  "intro",     {"title", "theme", "opening"},                                       16, 10, 117120, 117570},
+    {"CHAR",  "chargen",   {"character", "charactergen", "creation", "create", "charactergeneration"}, 18, 12, 138240, 138770},
+    {"GEN",   "genmusic1", {"gen1", "general1", "generic1", "music1", "game1", "ingamemusic1"},  12,  6, 112640, 113070},
+    {"GEN2",  "genmusic2", {"gen2", "general2", "generic2", "music2", "game2", "ingamemusic2"},   5,  5,  38400,  39510},
+    {"GEN3",  "genmusic3", {"gen3", "general3", "generic3", "music3", "game3", "cyberspace"},     8,  6,  51200,  51395},
+    {"GEN4",  "genmusic4", {"gen4", "general4", "generic4", "music4", "game4", "ingamemusic3"},   3,  3,  27700,  27805},
+    {"GEN5",  "genmusic5", {"gen5", "general5", "generic5", "music5", "game5", "ingamemusic4"},   4,  4,  35420,  35540},
+    {"COMB",  "combat",    {"fight", "battle"},                                                 14,  8, 107520, 107930},
+    {"DEATH", "death",     {"dead", "gameover", "die"},                                          1,  1,  17280,  17370},
+    {"DRAC",  "drac",      {"dracula", "transformation"},                                        4,  4,  28720,  28810},
+    {"TURN",  "turn",      {NULL},                                                               2,  2,  15440,  15460},
+    {"WIN",   "win",       {"victory", "won", "winner"},                                         4,  5,  35407,  35540},
+    {"INC",   "inc",       {NULL},                                                               4,  2,  30720,  30840},
 };
+/* The recordings known (a soundtrack release, "01_Intro.mp3" ...): the
+ * length and an FNV-1a hash of their audio, without the tags (ID3v2, ID3v1,
+ * APEv2) and the encoder's Info frame, so they are found whatever they are
+ * called and however they are tagged. */
+static const struct { long len; uint64_t hash; int song; } known_mp3[] = {
+    {4191216, 0xcb63939468acbe77ULL, 0},  /* 01_Intro */
+    { 825456, 0x472b80a2665714b4ULL, 9},  /* 02_Transformation: drac */
+    {4777440, 0xcf6dbca74549915cULL, 1},  /* 03_Character Generation */
+    {6448176, 0xb65eafb899911347ULL, 2},  /* 04_In-Game Music #1: genmusic1 */
+    {3251952, 0x9bf7c89febe994ccULL, 3},  /* 05_In-Game Music #2: genmusic2 */
+    {1670736, 0xbc4d34cbf2a5d097ULL, 5},  /* 06_In-Game Music #3: genmusic4 */
+    {1103520, 0xc871fff851150bafULL, 6},  /* 07_In-Game Music #4: genmusic5 */
+    {3633192, 0x04a1d7f8ab971460ULL, 4},  /* 08_Cyberspace: genmusic3 */
+    {6567840, 0xea6fa9260c319680ULL, 7},  /* 09_Combat */
+    {2012112, 0x23e1d05ee04a5ceeULL, 12}, /* 10_Inc */
+    { 441168, 0xb736e064ae80610dULL, 10}, /* 11_Turn */
+    {1078224, 0xf38a28c488e86698ULL, 11}, /* 12_Win */
+    { 474480, 0x32e65a05c1e63ecfULL, 8},  /* 13_Death */
+};
+
+/* where an MP3's audio is: without its tags and the Info/Xing/VBRI frame */
+static int mp3_audio(FILE *f, long *a, long *b) {
+    unsigned char h[32];
+    fseek(f, 0, SEEK_END); *b = ftell(f); *a = 0;
+    fseek(f, 0, SEEK_SET);
+    while (fread(h, 1, 10, f) == 10 && !memcmp(h, "ID3", 3)) {
+        long n = (long)(h[6] & 127) << 21 | (h[7] & 127) << 14 | (h[8] & 127) << 7 | (h[9] & 127);
+        *a += 10 + n + ((h[5] & 0x10) ? 10 : 0);
+        fseek(f, *a, SEEK_SET);
+    }
+    for (int again = 1; again && *b - *a > 128; ) {
+        again = 0;
+        fseek(f, *b - 128, SEEK_SET);
+        if (fread(h, 1, 3, f) == 3 && !memcmp(h, "TAG", 3)) { *b -= 128; again = 1; continue; }
+        fseek(f, *b - 32, SEEK_SET);
+        if (fread(h, 1, 32, f) == 32 && !memcmp(h, "APETAGEX", 8)) {
+            long n = h[12] | h[13] << 8 | h[14] << 16 | (long)h[15] << 24;
+            *b -= n + ((h[23] & 0x80) ? 32 : 0); again = 1;
+        }
+    }
+    unsigned char fh[4];
+    fseek(f, *a, SEEK_SET);
+    if (fread(fh, 1, 4, f) == 4 && fh[0] == 0xFF && (fh[1] & 0xE0) == 0xE0) {
+        static const int br1[16] = {0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0};
+        static const int br2[16] = {0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 0};
+        static const int sr[4] = {44100, 48000, 32000, 0};
+        int ver = (fh[1] >> 3) & 3, layer = (fh[1] >> 1) & 3, bri = fh[2] >> 4, sri = (fh[2] >> 2) & 3, pad = (fh[2] >> 1) & 1;
+        if (layer == 1 && bri && bri < 15 && sri < 3) {   /* layer III */
+            int rate = sr[sri] >> (ver == 3 ? 0 : ver == 2 ? 1 : 2), kbps = ver == 3 ? br1[bri] : br2[bri];
+            long len = (ver == 3 ? 144000L : 72000L) * kbps / rate + pad;
+            unsigned char fr[200]; size_t k = fread(fr, 1, sizeof fr, f);
+            for (size_t i = 0; i + 4 <= k; i++)
+                if (!memcmp(fr + i, "Xing", 4) || !memcmp(fr + i, "Info", 4) || !memcmp(fr + i, "VBRI", 4)) { *a += len; break; }
+        }
+    }
+    return *b > *a ? 0 : -1;
+}
+/* the song of a known recording, else -1 (only hashed when the length fits) */
+static int song_by_hash(const char *path) {
+    FILE *f = fopen(path, "rb");
+    long a, b; int s = -1;
+    if (!f) return -1;
+    if (!mp3_audio(f, &a, &b)) {
+        int cand = 0;
+        for (size_t i = 0; i < sizeof known_mp3 / sizeof known_mp3[0]; i++) cand |= known_mp3[i].len == b - a;
+        if (cand) {
+            uint64_t h = 1469598103934665603ULL;
+            static unsigned char buf[65536];
+            long left = b - a;
+            fseek(f, a, SEEK_SET);
+            while (left > 0) {
+                size_t k = fread(buf, 1, left > (long)sizeof buf ? sizeof buf : (size_t)left, f);
+                if (!k) break;
+                for (size_t j = 0; j < k; j++) { h ^= buf[j]; h *= 1099511628211ULL; }
+                left -= (long)k;
+            }
+            for (size_t i = 0; i < sizeof known_mp3 / sizeof known_mp3[0]; i++)
+                if (known_mp3[i].len == b - a && known_mp3[i].hash == h) s = known_mp3[i].song;
+        }
+    }
+    fclose(f);
+    return s;
+}
+
+const char *bn_amiga_song_name(int i) { return i >= 0 && i < AMIGA_SONGS ? song[i].amiga : ""; }
 
 /* a file name reduced to lower-case letters and digits, without the
  * extension (.mmd1, .med ...), an Amiga-style prefix (med.intro) and the
@@ -353,7 +193,7 @@ static void norm_name(const char *in, char *out, int outsz) {
     for (const char *p = in; *p && n < (int)sizeof t - 1; p++) t[n++] = (char)tolower((unsigned char)*p);
     t[n] = 0;
     char *dot = strrchr(t, '.');
-    if (dot && (!strncmp(dot, ".mmd", 4) || !strncmp(dot, ".med", 4) || !strncmp(dot, ".omed", 5) || !strcmp(dot, ".mod"))) *dot = 0;
+    if (dot && (!strncmp(dot, ".mmd", 4) || !strncmp(dot, ".med", 4) || !strncmp(dot, ".omed", 5) || !strcmp(dot, ".mod") || !strcmp(dot, ".mp3"))) *dot = 0;
     if (!strncmp(t, "med.", 4) || !strncmp(t, "mmd.", 4) || !strncmp(t, "mod.", 4)) memmove(t, t + 4, strlen(t + 4) + 1);
     int k = 0;
     for (char *p = t; *p && k < outsz - 1; p++) if (isalnum((unsigned char)*p)) out[k++] = *p;
@@ -365,81 +205,115 @@ static int ends_with(const char *s, const char *e) {
     size_t a = strlen(s), b = strlen(e);
     return a >= b && !strcmp(s + a - b, e);
 }
-/* which song a file name stands for, or -1 */
+/* the song whose name (or other name) the file name ends with; the longest
+ * wins ("ingamemusic3" is genmusic4, though it ends with genmusic3's "music3") */
 static int song_by_name(const char *file) {
     char n[512]; norm_name(file, n, sizeof n);
     if (!n[0]) return -1;
-    for (int i = 0; i < AMIGA_SONGS; i++) if (ends_with(n, amiga_song[i].amiga)) return i;
-    for (int i = 0; i < AMIGA_SONGS; i++)
-        for (int j = 0; j < 5 && amiga_song[i].alias[j]; j++) if (ends_with(n, amiga_song[i].alias[j])) return i;
+    int best = -1; size_t bl = 0;
+    for (int i = 0; i < AMIGA_SONGS; i++) {
+        if (ends_with(n, song[i].amiga) && strlen(song[i].amiga) > bl) { best = i; bl = strlen(song[i].amiga); }
+        for (int j = 0; j < 8 && song[i].alias[j]; j++)
+            if (ends_with(n, song[i].alias[j]) && strlen(song[i].alias[j]) > bl) { best = i; bl = strlen(song[i].alias[j]); }
+    }
+    return best;
+}
+/* -2 = not a module, -1 = a module that is none of the 13 */
+static int song_by_content(const char *path) {
+    int len, pat, ms;
+    if (mod_info(path, &len, &pat, &ms)) return -2;
+    for (int i = 0; i < AMIGA_SONGS; i++) {
+        int d = ms - song[i].ms; if (d < 0) d = -d;
+        if (len == song[i].len && pat == song[i].pat && d * 50 <= song[i].ms) return i;
+    }
     return -1;
 }
-/* which song a module is, by its fingerprint, or -1 */
-static int song_by_content(xmp_context x, const char *path) {
-    if (xmp_test_module(path, NULL) != 0) return -2;          /* not a module */
-    if (xmp_load_module(x, path) != 0) return -2;
-    struct xmp_module_info mi; xmp_get_module_info(x, &mi);
-    int r = -1;
-    for (int i = 0; i < AMIGA_SONGS; i++) {
-        int d = mi.seq_data[0].duration - amiga_song[i].ms; if (d < 0) d = -d;
-        if (mi.mod->len == amiga_song[i].len && mi.mod->pat == amiga_song[i].pat && d * 50 <= amiga_song[i].ms) { r = i; break; }
-    }
-    xmp_release_module(x);
-    return r;
-}
 
-int synth_amiga_scan(const char *dir, char (*paths)[1024]) {
-    char tmp[AMIGA_SONGS][1024]; int by_content[AMIGA_SONGS] = {0};
+int bn_amiga_scan(const char *dir, char (*paths)[1024], char (*mp3)[1024]) {
+    static char tmp[AMIGA_SONGS][1024], tmp3[AMIGA_SONGS][1024];
+    int by_content[AMIGA_SONGS] = {0}, mp3_by_hash[AMIGA_SONGS] = {0};
     if (!paths) paths = tmp;
-    for (int i = 0; i < AMIGA_SONGS; i++) paths[i][0] = 0;
+    if (!mp3) mp3 = tmp3;
+    for (int i = 0; i < AMIGA_SONGS; i++) paths[i][0] = mp3[i][0] = 0;
     DIR *d = opendir(dir); struct dirent *e; int files = 0;
     if (!d) return 0;
-    xmp_context x = xmp_create_context();
     while ((e = readdir(d)) && files < 2000) {
         if (e->d_name[0] == '.') continue;
         char p[1100]; struct stat st;
         snprintf(p, sizeof p, "%s/%s", dir, e->d_name);
         if (stat(p, &st) || !S_ISREG(st.st_mode)) continue;
         files++;
+        const char *x = strrchr(e->d_name, '.');
+        if (x && !strcasecmp(x, ".mp3")) {   /* a recording: a known one by its audio, else by its name */
+            int byhash = song_by_hash(p);
+            int s = byhash >= 0 ? byhash : song_by_name(e->d_name);
+            if (s < 0 || (mp3[s][0] && (mp3_by_hash[s] || byhash < 0)) || stream_test(p)) continue;
+            snprintf(mp3[s], 1024, "%s", p);
+            mp3_by_hash[s] = byhash >= 0;
+            continue;
+        }
         if (st.st_size < 256 || st.st_size > 2 * 1024 * 1024) continue;   /* the modules are 25-75 KB */
         int byname = song_by_name(e->d_name);
-        int bycont = song_by_content(x, p);
-        if (bycont == -2) continue;                                       /* not a module at all */
-        int song = bycont >= 0 ? bycont : byname;
-        if (song < 0) continue;
+        int bycont = song_by_content(p);
+        if (bycont == -2) continue;
+        int s = bycont >= 0 ? bycont : byname;
+        if (s < 0) continue;
         /* a module recognised by its content wins over one with the right name */
-        if (paths[song][0] && (by_content[song] || bycont < 0)) continue;
-        snprintf(paths[song], 1024, "%s", p);
-        by_content[song] = bycont >= 0;
+        if (paths[s][0] && (by_content[s] || bycont < 0)) continue;
+        snprintf(paths[s], 1024, "%s", p);
+        by_content[s] = bycont >= 0;
     }
     closedir(d);
-    xmp_free_context(x);
     int n = 0;
-    for (int i = 0; i < AMIGA_SONGS; i++) n += paths[i][0] != 0;
+    for (int i = 0; i < AMIGA_SONGS; i++) n += paths[i][0] || mp3[i][0];
     return n;
 }
 
-void synth_song(Synth *s, const char *name) {
-    if (!s || s->kind != SYNTH_AMIGA) return;
+static void am_restart(void) {
+    if (S.am_mp3) stream_restart(S.stream); else mod_restart(S.mod);
+    S.am_playing = 1;
+}
+static void song_start(Machine *m, const char *name) {
     const char *b = name;
     if (strlen(b) > 3) b += 3;           /* ROL-, SCC-, ADL- or ROL, SCC, ADL */
     if (*b == '-') b++;
-    int song = -1;
-    for (int i = 0; i < AMIGA_SONGS; i++) if (!strcmp(b, amiga_song[i].dos)) song = i;
-    const char *key = song >= 0 ? amiga_song[song].amiga : NULL;
-    if (s->loaded && key && !strcmp(s->song, key)) { xmp_restart_module(s->xmp); s->playing = 1; return; }
-    if (s->loaded) { xmp_end_player(s->xmp); xmp_release_module(s->xmp); s->loaded = 0; }
-    s->playing = 0; s->song[0] = 0;
-    if (song < 0 || !s->paths[song][0]) return;
-    if (xmp_load_module(s->xmp, s->paths[song]) != 0) return;
-    if (xmp_start_player(s->xmp, s->rate, 0) != 0) { xmp_release_module(s->xmp); return; }
-    xmp_set_player(s->xmp, XMP_PLAYER_INTERP, XMP_INTERP_SPLINE);
-    xmp_set_player(s->xmp, XMP_PLAYER_MIX, amiga_sep);
-    snprintf(s->song, sizeof s->song, "%s", key);
-    s->loaded = 1; s->playing = 1;
+    int s = -1;
+    for (int i = 0; i < AMIGA_SONGS; i++) if (!strcmp(b, song[i].dos)) s = i;
+    machine_audio_sync(m);   /* the sound up to now with the music before */
+    if (s >= 0 && s == S.am_song && S.am_playing >= 0) { am_restart(); return; }
+    mod_stop(S.mod); stream_stop(S.stream);
+    S.am_song = -1; S.am_playing = 0;
+    if (s < 0) return;
+    if (S.amiga_path[s][0] && !mod_play(S.mod, S.amiga_path[s], S.am_sep)) S.am_mp3 = 0;   /* the module if there is one */
+    else if (S.amiga_mp3[s][0] && !stream_play(S.stream, S.amiga_mp3[s], song[s].rec_ms)) S.am_mp3 = 1;
+    else return;
+    S.am_song = s; S.am_playing = 1;
 }
 
-const char *synth_amiga_file(const Synth *s, int song) {
-    return s && s->kind == SYNTH_AMIGA && song >= 0 && song < AMIGA_SONGS ? s->paths[song] : "";
+/* The game's music driver silences all 16 channels when the music stops,
+ * and plays notes again when it starts. The MIDI itself goes nowhere. */
+int bn_midi_filter(Machine *m, uint8_t *msg, int len) {
+    static FILE *lf; static int li;   /* BNE_MIDILOG=<file>: every MIDI message, for tests */
+    if (!li) { li = 1; if (getenv("BNE_MIDILOG")) lf = fopen(getenv("BNE_MIDILOG"), "w"); }
+    if (lf) { fprintf(lf, "%10.3f", m->time_us / 1e6); for (int i = 0; i < len; i++) fprintf(lf, " %02X", msg[i]); fputc('\n', lf); fflush(lf); }
+    if (!S.amiga) return 1;
+    double t = m->time_us;
+    if (len == 3 && (msg[0] & 0xF0) == 0xB0 && msg[1] == 123) {
+        if (t - S.am_off_t > 50000) S.am_off_mask = 0;
+        S.am_off_t = t; S.am_off_mask |= 1 << (msg[0] & 15);
+        if (S.am_off_mask == 0xFFFF && S.am_playing) { machine_audio_sync(m); S.am_playing = 0; S.am_off_mask = 0; }
+    }
+    if (len == 3 && (msg[0] & 0xF0) == 0x90 && msg[2] && S.am_song >= 0 && !S.am_playing) {
+        machine_audio_sync(m);
+        am_restart();
+    }
+    return 0;
 }
-const char *synth_amiga_song_name(int song) { return song >= 0 && song < AMIGA_SONGS ? amiga_song[song].amiga : ""; }
+
+/* the modules (and their recordings) are mastered much louder than the MIDI
+ * synths: about -10 dB */
+void bn_audio_mix(Machine *m, int32_t *mix, int n) {
+    if (!S.amiga || !S.am_playing) return;
+    if (S.am_mp3) stream_render(S.stream, mix, n, m->music_volume * 25 / 100);   /* the recordings: 2 dB louder still */
+    else mod_render(S.mod, mix, n, m->music_volume * 32 / 100);
+}
