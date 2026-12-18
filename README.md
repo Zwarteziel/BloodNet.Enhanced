@@ -1,3 +1,5 @@
+<img width="1280" height="960" alt="BloodNet-Enhanced 2026-12-18 11-38-44-78" src="https://github.com/user-attachments/assets/cc920342-9d07-44b8-9873-a75b04f117b5" />
+
 # BloodNet Enhanced
 
 Version 1.0.0
@@ -32,25 +34,14 @@ music and ROM files were found.
 ### Music
 
 The `music=`-setting in the `[game]` section of the ini file chooses the
-music the game plays. Options are:
-
-| `music=` | Music | Played by |
-|---|---|---|
-| `adlib` (default) | FM synthesis (Sound Blaster) | the emulated OPL |
-| `mt32` | for the Roland MT-32 ("Roland LAPC-1") | `mt32_device=` |
-| `gm` | General MIDI / GS ("Roland SCC-1") | `gm_device=` |
-| `amiga` | the Amiga version's music (OctaMED modules or MP3s) | libxmp / dr_mp3 |
-| `none` | no music | |
-
-`mt32_device=emulated` uses Munt with the ROM files of an MT-32 or CM-32L;
-`gm_device=emulated` uses Nuked-SC55 with the ROM files of a Sound Canvas
-(SC-55 v1.00, v1.10, v1.20, v1.21, v2.00 or SC-55mk2 v1.01). The ROMs are
-recognised by their content, so their file names and folders do not matter:
-BloodNet Enhanced looks next to the .exe in the game folder and the two
-folders above it, and in DOSBox Staging's folder (`%LOCALAPPDATA%\DOSBox`),
-You can use the `mt32_roms=` and `soundcanvas_roms=` string in the .ini to
-specify a folder yourself. When the ROM files or the MIDI port are not found,
-the game plays its AdLib music.
+music the game plays. Options are: adlib, mt32, gm (sc-55), amiga and none.
+The MT-32 option uses Munt with the ROM files of an MT-32 or CM-32L; The
+GM-option uses Nuked-SC55 with the ROM files of a Roland SC-55 Sound Canvas.
+BloodNet Enhanced looks for the ROMS in the folder with the .exe and the two
+folders above it or in DOSBox Staging's folder (`%LOCALAPPDATA%\DOSBox`).
+You can use the `mt32_roms=` and `soundcanvas_roms=`-settingin the .ini to
+specify your own folder. When the ROM files or the MIDI port are not found,
+the game reverts to AdLib music.
 
 ### Amiga music
 
@@ -78,6 +69,10 @@ appear beside long light horizontal edges, such as the borders of the
 subtitle boxes. They are made by the panel itself and do not show on
 screenshots or recordings. If you see them, try another mask: `shader=crt-4k`
 (or `crt-1080p`) in `[display]`. On a 1440p screen `crt-4k` usually helps.
+
+##
+<img width="1125" height="337" alt="bloodnet" src="https://github.com/user-attachments/assets/bd748e53-84f2-45bb-9e8b-e06764cc78d1" />
+
 
 ## Keys
 
