@@ -29,7 +29,7 @@ On the first start the program writes `bloodnet-enhanced.ini` next to the
 exe, with a short explanation of every setting.
 
 
-### Music
+## Music options
 
 The `music=`-setting in the `[game]` section of the ini file chooses the
 music the game plays. Options are: adlib, mt32, gm (sc-55), amiga and none.
