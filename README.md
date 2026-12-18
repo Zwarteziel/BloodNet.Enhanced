@@ -1,4 +1,4 @@
-<img width="1280" height="960" alt="BloodNet-Enhanced 2026-12-18 11-38-44-78" src="https://github.com/user-attachments/assets/cc920342-9d07-44b8-9873-a75b04f117b5" />
+<img width="1280" height="960" alt="BloodNet-Enhanced 2026-12-18 11-38-44-78_2" src="https://github.com/user-attachments/assets/07d34ffa-734f-45f8-8b59-395db5bae751" />
 
 # BloodNet Enhanced
 
