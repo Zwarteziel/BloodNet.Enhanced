@@ -135,7 +135,7 @@ static void ini_write(FILE *f, const Config *c) {
 }
 
 static int ini_read(Config *c, const char *k, const char *v) {
-    if (!strcasecmp(k, "cycles")) { double cy = atof(v); if (cy >= 1000) c->mips = cy / 1000.0; }   /* before 0.6.0 */
+    if (!strcasecmp(k, "cycles")) { double cy = atof(v); if (cy >= 1000) c->mips = cy / 1000.0; }   /* 0.5.0 and earlier */
     else if (!strcasecmp(k, "cd_image")) snprintf(SC.cd_image, sizeof SC.cd_image, "%s", v);
     else if (!strcasecmp(k, "cd_drive")) { if (isalpha((unsigned char)v[0])) SC.cd_drive = toupper((unsigned char)v[0]) - 'A'; }
     else if (!strcasecmp(k, "music")) { for (int i = 0; i < MUSIC_COUNT; i++) if (!strcasecmp(v, music_names[i])) SC.music = i; }

@@ -1,6 +1,6 @@
 # BloodNet Enhanced
 
-Version 0.6.0
+Version 1.0.0
 
 Play **BloodNet** (MicroProse, 1994) on modern Windows without installing
 DOSBox. You need your own copy of the game: the installed game folder
@@ -20,10 +20,13 @@ of DOSBox Staging 0.83.
 
 ## Installation
 
-1. Copy `BloodNet-Enhanced.exe` into the folder of the installed game (the
-   folder with `BLOODNET.COM` and `BLOODNET.CFG`, usually `C:\MPS\BNCD`).
-2. Put the CD image (`.iso`) next to it, or set `cd_image=` in
-   `bloodnet-enhanced.ini`. A folder `CD` two levels up is searched too.
+1. Unzip `BloodNet-Enhanced-1.0.0.zip` into the folder of the installed game,
+   the diskette or the CD version (the folder with `BLOODNET.COM` and
+   `BLOODNET.CFG`, such as `C:\MPS\BNCD` or GOG's installation folder).
+2. CD version: put the CD image (`.iso`, `.cue`) next to it, or set
+   `cd_image=` in `bloodnet-enhanced.ini`. GOG's image (`Bloodnet.bdn` with
+   `Bloodnet.gog`) is already there; a folder inside the game folder and a
+   folder `CD` two levels up are searched too.
 3. Start `BloodNet-Enhanced.exe`.
 
 On first start the program writes `bloodnet-enhanced.ini` next to the exe,
@@ -183,15 +186,14 @@ Start is Enter and Back is Esc (`[gamepad]` in the ini file).
 
 ## Changes
 
-- **0.6.0**: runs on ZWZ.DOS.Enhanced.Core instead of its own emulation layer.
-  The Amiga music can also be MP3 recordings. The MT-32 and Sound Canvas ROMs
-  are recognised by their content, wherever they are and whatever they are
-  called. The emulated Sound Canvas has
-  started before the game, so its first notes are on time.
-  The CD image is also found in a folder inside the game folder. AdLib is now the default music. The emulated
-  Sound Canvas is band-limited and filtered like the real unit
-  (`soundcanvas_filter=`). Gamepad support from the core. `mips=` instead of
-  `cycles=`.
+- **1.0.0**: the first public release. Runs on ZWZ.DOS.Enhanced.Core instead
+  of its own emulation layer, with gamepad support and `mips=` instead of
+  `cycles=`. AdLib is now the default music. The emulated Sound Canvas is
+  band-limited and filtered like the real unit (`soundcanvas_filter=`) and has
+  started before the game, so its first notes are on time. The MT-32 and Sound
+  Canvas ROMs are recognised by their content, wherever they are and whatever
+  they are called. The Amiga music can also be MP3 recordings. The CD image is
+  also found in a folder inside the game folder. `sound=on` / `sound=off`.
 - **0.5.0 and earlier**: MIDI music on an MT-32 or Sound Canvas (emulated or
   real), the Amiga version's music, subtitles for the CD version's speech, the
   diskette and CD versions with GOG's images and cloud saves.
