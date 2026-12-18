@@ -16,13 +16,11 @@ well as current GOG / Steam-installations.
    (the folder with `BLOODNET.COM` and `BLOODNET.CFG`), such as or GOG's
    installation folder), or into the top folder of the Steam version, e.g.:
    (`steamapps\common\BloodNet`).
-   
 2. Start `BloodNet-Enhanced.exe`.
-
-3. (optional) If you wish to use a CD image (`.iso`, `.cue`), put thus next
+3. (optional) You can set an alternative directory with `gamedir=`.  
+4. (optional) If you wish to use a CD image (`.iso`, `.cue`), put thus next
    to it, or set the location with `cd_image=` in `bloodnet-enhanced.ini`.
 
-4. (optional) You can set an alternative directory with `gamedir=`.
 
 On the first start the program writes `bloodnet-enhanced.ini` next to the 
 exe, with a short explanation of every setting.
