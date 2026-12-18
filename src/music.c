@@ -11,7 +11,9 @@
  * name ("ROL-GEN2", "SCCDEATH", "ADL-INT0": three versions of 13 songs). The
  * game reads the header, the directory and then one whole song; with
  * music=amiga the Amiga module of that song plays instead, repeated until
- * the game's music driver stops the music. */
+ * the game's music driver stops the music. Without the module, a recording
+ * of it as MP3 plays (as a soundtrack release has them: "08_Cyberspace.mp3"),
+ * repeated at the song's length, so the fade-out at the end is not heard. */
 #include <ctype.h>
 #include <dirent.h>
 #include <stdlib.h>
@@ -73,26 +75,29 @@ void bn_file_read(Machine *m, const char *path, unsigned done) {
 
 /* ------------------------------------------------------------------ Amiga */
 /* The 13 songs: the name in MUSIC.ML (without ROL-/SCC-/ADL-), the module's
- * name on the Amiga ("blood net - <name>.mmd1"), other names it may have, and
- * its fingerprint as libxmp sees it: order length, patterns, duration in ms.
- * The fingerprint finds a module whatever the file is called. */
+ * name on the Amiga ("blood net - <name>.mmd1"), other names it may have (the
+ * soundtrack's titles too: the third and fourth "In-Game Music" are
+ * genmusic4 and genmusic5, "Cyberspace" is genmusic3), its fingerprint as
+ * libxmp sees it (order length, patterns, duration in ms; it finds a module
+ * whatever the file is called), and the length of one pass of the song in a
+ * recording (an Amiga plays about 0.4% slower than libxmp). */
 static const struct {
-    const char *dos, *amiga, *alias[5];
-    int len, pat, ms;
+    const char *dos, *amiga, *alias[8];
+    int len, pat, ms, rec_ms;
 } song[AMIGA_SONGS] = {
-    {"INT0",  "intro",     {"title", "theme", "opening"},            16, 10, 117120},
-    {"CHAR",  "chargen",   {"character", "charactergen", "creation", "create"}, 18, 12, 138240},
-    {"GEN",   "genmusic1", {"gen1", "general1", "generic1", "music1", "game1"}, 12,  6, 112640},
-    {"GEN2",  "genmusic2", {"gen2", "general2", "generic2", "music2", "game2"},  5,  5,  38400},
-    {"GEN3",  "genmusic3", {"gen3", "general3", "generic3", "music3", "game3"},  8,  6,  51200},
-    {"GEN4",  "genmusic4", {"gen4", "general4", "generic4", "music4", "game4"},  3,  3,  27700},
-    {"GEN5",  "genmusic5", {"gen5", "general5", "generic5", "music5", "game5"},  4,  4,  35420},
-    {"COMB",  "combat",    {"fight", "battle"},                      14,  8, 107520},
-    {"DEATH", "death",     {"dead", "gameover", "die"},               1,  1,  17280},
-    {"DRAC",  "drac",      {"dracula"},                               4,  4,  28720},
-    {"TURN",  "turn",      {NULL},                                    2,  2,  15440},
-    {"WIN",   "win",       {"victory", "won", "winner"},              4,  5,  35407},
-    {"INC",   "inc",       {NULL},                                    4,  2,  30720},
+    {"INT0",  "intro",     {"title", "theme", "opening"},                                       16, 10, 117120, 117570},
+    {"CHAR",  "chargen",   {"character", "charactergen", "creation", "create", "charactergeneration"}, 18, 12, 138240, 138770},
+    {"GEN",   "genmusic1", {"gen1", "general1", "generic1", "music1", "game1", "ingamemusic1"},  12,  6, 112640, 113070},
+    {"GEN2",  "genmusic2", {"gen2", "general2", "generic2", "music2", "game2", "ingamemusic2"},   5,  5,  38400,  39510},
+    {"GEN3",  "genmusic3", {"gen3", "general3", "generic3", "music3", "game3", "cyberspace"},     8,  6,  51200,  51395},
+    {"GEN4",  "genmusic4", {"gen4", "general4", "generic4", "music4", "game4", "ingamemusic3"},   3,  3,  27700,  27805},
+    {"GEN5",  "genmusic5", {"gen5", "general5", "generic5", "music5", "game5", "ingamemusic4"},   4,  4,  35420,  35540},
+    {"COMB",  "combat",    {"fight", "battle"},                                                 14,  8, 107520, 107930},
+    {"DEATH", "death",     {"dead", "gameover", "die"},                                          1,  1,  17280,  17370},
+    {"DRAC",  "drac",      {"dracula", "transformation"},                                        4,  4,  28720,  28810},
+    {"TURN",  "turn",      {NULL},                                                               2,  2,  15440,  15460},
+    {"WIN",   "win",       {"victory", "won", "winner"},                                         4,  5,  35407,  35540},
+    {"INC",   "inc",       {NULL},                                                               4,  2,  30720,  30840},
 };
 const char *bn_amiga_song_name(int i) { return i >= 0 && i < AMIGA_SONGS ? song[i].amiga : ""; }
 
@@ -104,7 +109,7 @@ static void norm_name(const char *in, char *out, int outsz) {
     for (const char *p = in; *p && n < (int)sizeof t - 1; p++) t[n++] = (char)tolower((unsigned char)*p);
     t[n] = 0;
     char *dot = strrchr(t, '.');
-    if (dot && (!strncmp(dot, ".mmd", 4) || !strncmp(dot, ".med", 4) || !strncmp(dot, ".omed", 5) || !strcmp(dot, ".mod"))) *dot = 0;
+    if (dot && (!strncmp(dot, ".mmd", 4) || !strncmp(dot, ".med", 4) || !strncmp(dot, ".omed", 5) || !strcmp(dot, ".mod") || !strcmp(dot, ".mp3"))) *dot = 0;
     if (!strncmp(t, "med.", 4) || !strncmp(t, "mmd.", 4) || !strncmp(t, "mod.", 4)) memmove(t, t + 4, strlen(t + 4) + 1);
     int k = 0;
     for (char *p = t; *p && k < outsz - 1; p++) if (isalnum((unsigned char)*p)) out[k++] = *p;
@@ -116,13 +121,18 @@ static int ends_with(const char *s, const char *e) {
     size_t a = strlen(s), b = strlen(e);
     return a >= b && !strcmp(s + a - b, e);
 }
+/* the song whose name (or other name) the file name ends with; the longest
+ * wins ("ingamemusic3" is genmusic4, though it ends with genmusic3's "music3") */
 static int song_by_name(const char *file) {
     char n[512]; norm_name(file, n, sizeof n);
     if (!n[0]) return -1;
-    for (int i = 0; i < AMIGA_SONGS; i++) if (ends_with(n, song[i].amiga)) return i;
-    for (int i = 0; i < AMIGA_SONGS; i++)
-        for (int j = 0; j < 5 && song[i].alias[j]; j++) if (ends_with(n, song[i].alias[j])) return i;
-    return -1;
+    int best = -1; size_t bl = 0;
+    for (int i = 0; i < AMIGA_SONGS; i++) {
+        if (ends_with(n, song[i].amiga) && strlen(song[i].amiga) > bl) { best = i; bl = strlen(song[i].amiga); }
+        for (int j = 0; j < 8 && song[i].alias[j]; j++)
+            if (ends_with(n, song[i].alias[j]) && strlen(song[i].alias[j]) > bl) { best = i; bl = strlen(song[i].alias[j]); }
+    }
+    return best;
 }
 /* -2 = not a module, -1 = a module that is none of the 13 */
 static int song_by_content(const char *path) {
@@ -135,11 +145,12 @@ static int song_by_content(const char *path) {
     return -1;
 }
 
-int bn_amiga_scan(const char *dir, char (*paths)[1024]) {
-    static char tmp[AMIGA_SONGS][1024];
+int bn_amiga_scan(const char *dir, char (*paths)[1024], char (*mp3)[1024]) {
+    static char tmp[AMIGA_SONGS][1024], tmp3[AMIGA_SONGS][1024];
     int by_content[AMIGA_SONGS] = {0};
     if (!paths) paths = tmp;
-    for (int i = 0; i < AMIGA_SONGS; i++) paths[i][0] = 0;
+    if (!mp3) mp3 = tmp3;
+    for (int i = 0; i < AMIGA_SONGS; i++) paths[i][0] = mp3[i][0] = 0;
     DIR *d = opendir(dir); struct dirent *e; int files = 0;
     if (!d) return 0;
     while ((e = readdir(d)) && files < 2000) {
@@ -148,6 +159,12 @@ int bn_amiga_scan(const char *dir, char (*paths)[1024]) {
         snprintf(p, sizeof p, "%s/%s", dir, e->d_name);
         if (stat(p, &st) || !S_ISREG(st.st_mode)) continue;
         files++;
+        const char *x = strrchr(e->d_name, '.');
+        if (x && !strcasecmp(x, ".mp3")) {   /* a recording: by its name */
+            int s = song_by_name(e->d_name);
+            if (s >= 0 && !mp3[s][0] && !stream_test(p)) snprintf(mp3[s], 1024, "%s", p);
+            continue;
+        }
         if (st.st_size < 256 || st.st_size > 2 * 1024 * 1024) continue;   /* the modules are 25-75 KB */
         int byname = song_by_name(e->d_name);
         int bycont = song_by_content(p);
@@ -161,10 +178,14 @@ int bn_amiga_scan(const char *dir, char (*paths)[1024]) {
     }
     closedir(d);
     int n = 0;
-    for (int i = 0; i < AMIGA_SONGS; i++) n += paths[i][0] != 0;
+    for (int i = 0; i < AMIGA_SONGS; i++) n += paths[i][0] || mp3[i][0];
     return n;
 }
 
+static void am_restart(void) {
+    if (S.am_mp3) stream_restart(S.stream); else mod_restart(S.mod);
+    S.am_playing = 1;
+}
 static void song_start(Machine *m, const char *name) {
     const char *b = name;
     if (strlen(b) > 3) b += 3;           /* ROL-, SCC-, ADL- or ROL, SCC, ADL */
@@ -172,11 +193,13 @@ static void song_start(Machine *m, const char *name) {
     int s = -1;
     for (int i = 0; i < AMIGA_SONGS; i++) if (!strcmp(b, song[i].dos)) s = i;
     machine_audio_sync(m);   /* the sound up to now with the music before */
-    if (s >= 0 && s == S.am_song && S.am_playing >= 0) { mod_restart(S.mod); S.am_playing = 1; return; }
-    mod_stop(S.mod);
+    if (s >= 0 && s == S.am_song && S.am_playing >= 0) { am_restart(); return; }
+    mod_stop(S.mod); stream_stop(S.stream);
     S.am_song = -1; S.am_playing = 0;
-    if (s < 0 || !S.amiga_path[s][0]) return;
-    if (mod_play(S.mod, S.amiga_path[s], S.am_sep)) return;
+    if (s < 0) return;
+    if (S.amiga_path[s][0] && !mod_play(S.mod, S.amiga_path[s], S.am_sep)) S.am_mp3 = 0;   /* the module if there is one */
+    else if (S.amiga_mp3[s][0] && !stream_play(S.stream, S.amiga_mp3[s], song[s].rec_ms)) S.am_mp3 = 1;
+    else return;
     S.am_song = s; S.am_playing = 1;
 }
 
@@ -195,13 +218,15 @@ int bn_midi_filter(Machine *m, uint8_t *msg, int len) {
     }
     if (len == 3 && (msg[0] & 0xF0) == 0x90 && msg[2] && S.am_song >= 0 && !S.am_playing) {
         machine_audio_sync(m);
-        mod_restart(S.mod); S.am_playing = 1;
+        am_restart();
     }
     return 0;
 }
 
-/* the modules are mastered much louder than the MIDI synths: about -10 dB */
+/* the modules (and their recordings) are mastered much louder than the MIDI
+ * synths: about -10 dB */
 void bn_audio_mix(Machine *m, int32_t *mix, int n) {
     if (!S.amiga || !S.am_playing) return;
-    mod_render(S.mod, mix, n, m->music_volume * 32 / 100);
+    if (S.am_mp3) stream_render(S.stream, mix, n, m->music_volume * 25 / 100);   /* the recordings: 2 dB louder still */
+    else mod_render(S.mod, mix, n, m->music_volume * 32 / 100);
 }

@@ -8,7 +8,7 @@ CXX=${CXX:-x86_64-w64-mingw32-g++}
 RC=${RC:-x86_64-w64-mingw32-windres}
 SDL=${SDL:-/opt/sdl3-win}
 C=${C:-core}
-CORE_CPU=386; CORE_SOUND="mt32 sc55 mod"
+CORE_CPU=386; CORE_SOUND="mt32 sc55 mod mp3"
 MT32=${MT32:-/opt/mt32emu-win}; XMP=${XMP:-/opt/xmp-win}
 . $C/core.sh   # CORE_INC, CORE_SRC, CORE_HEADLESS_SRC, CORE_LIBS
 GAME_SRC="src/game.c src/music.c src/subtitles.c"

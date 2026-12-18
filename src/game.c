@@ -82,7 +82,7 @@ static void ini_write(FILE *f, const Config *c) {
         ";   adlib = FM music (Sound Blaster)\n"
         ";   mt32  = for a Roland MT-32 (\"Roland LAPC-1\" in the game's SETUP)\n"
         ";   gm    = General MIDI for a Roland Sound Canvas (\"Roland SCC-1\" in SETUP)\n"
-        ";   amiga = the music of the Amiga version (OctaMED modules, see amiga_music)\n"
+        ";   amiga = the music of the Amiga version (OctaMED modules or MP3s, see amiga_music)\n"
         ";   none  = no music\n"
         ";   game  = as chosen in the game's own SETUP.\n"
         "; mt32 and gm play AdLib music when their ROM files or MIDI port are not found.\n"
@@ -119,7 +119,9 @@ static void ini_write(FILE *f, const Config *c) {
         "; The folder with the Amiga version's music (\"blood net - intro.mmd1\" etc.).\n"
         "; Empty = search this program's folder, the game folder, the two folders above it\n"
         "; and the folders inside these. The modules are recognised by their content, so\n"
-        "; their file names do not matter. Which file plays which song is in the log.\n"
+        "; their file names do not matter. Recordings as MP3 (a soundtrack release:\n"
+        "; \"01_Intro.mp3\" ...) play where a song's module is missing; they are found by\n"
+        "; their names. Which file plays which song is in the log.\n"
         "amiga_music=%s\n"
         "; Stereo separation of the Amiga music, 0-100 (100 = fully left/right, as on an Amiga).\n"
         "amiga_separation=%d\n"
@@ -226,7 +228,7 @@ static int find_amiga_dir(const char *gamedir, char *out, size_t outsz) {
         snprintf(roots[nr++], sizeof roots[0], "%s/../..", gamedir);
     }
     for (int r = 0; r < nr && best < AMIGA_SONGS; r++) {
-        int n = bn_amiga_scan(roots[r], NULL);
+        int n = bn_amiga_scan(roots[r], NULL, NULL);
         if (n > best) { best = n; snprintf(out, outsz, "%s", roots[r]); }
         DIR *d = opendir(roots[r]); struct dirent *e; int dirs = 0;
         if (!d) continue;
@@ -236,7 +238,7 @@ static int find_amiga_dir(const char *gamedir, char *out, size_t outsz) {
             snprintf(p, sizeof p, "%s/%s", roots[r], e->d_name);
             if (!is_dir(p)) continue;
             dirs++;
-            n = bn_amiga_scan(p, NULL);
+            n = bn_amiga_scan(p, NULL, NULL);
             if (n > best) { best = n; snprintf(out, outsz, "%s", p); }
         }
         closedir(d);
@@ -340,15 +342,20 @@ static void start(Machine *m, const Config *c) {
          * and when it stops; the Amiga module plays */
         int n = find_amiga_dir(m->gamedir, dir, sizeof dir);
         if (n) {
-            bn_amiga_scan(dir, S.amiga_path);
+            bn_amiga_scan(dir, S.amiga_path, S.amiga_mp3);
             S.mod = mod_open(44100);
+            S.stream = stream_open(44100);
             S.am_sep = SC.amiga_sep;
-            S.amiga = S.mod != NULL;
+            S.amiga = S.mod != NULL || S.stream != NULL;
             machine_logf(m, 0, "Amiga music folder: %s\n", dir);
             for (int i = 0; i < AMIGA_SONGS; i++)
-                machine_logf(m, 0, "  %-9s %s\n", bn_amiga_song_name(i), S.amiga_path[i][0] ? S.amiga_path[i] : "(not found: no music for this song)");
+                machine_logf(m, 0, "  %-9s %s\n", bn_amiga_song_name(i), S.amiga_path[i][0] ? S.amiga_path[i] : S.amiga_mp3[i][0] ? S.amiga_mp3[i] : "(not found: no music for this song)");
         }
-        if (S.amiga) snprintf(msg, sizeof msg, "Music: Amiga music (libxmp, %d of %d modules)", n, AMIGA_SONGS);
+        int nmod = 0, nmp3 = 0;
+        for (int i = 0; i < AMIGA_SONGS; i++) { if (S.amiga_path[i][0]) nmod++; else if (S.amiga_mp3[i][0]) nmp3++; }
+        if (S.amiga && nmp3 && nmod) snprintf(msg, sizeof msg, "Music: Amiga music (%d modules and %d MP3s, of %d songs)", nmod, nmp3, AMIGA_SONGS);
+        else if (S.amiga && nmp3) snprintf(msg, sizeof msg, "Music: Amiga music (MP3, %d of %d songs)", nmp3, AMIGA_SONGS);
+        else if (S.amiga) snprintf(msg, sizeof msg, "Music: Amiga music (libxmp, %d of %d modules)", n, AMIGA_SONGS);
         else { snprintf(msg, sizeof msg, "Music: no Amiga music found - AdLib music instead"); S.cfg_music = 5; }
     } else if (want_mt32 || want_gm) {
         const char *dev = want_mt32 ? SC.mt32_device : SC.gm_device;

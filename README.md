@@ -65,7 +65,7 @@ plays; BloodNet Enhanced tells the game it has that card (in memory only:
 | `adlib` (default) | FM synthesis (Sound Blaster) | the emulated OPL |
 | `mt32` | for the Roland MT-32 ("Roland LAPC-1") | `mt32_device=` |
 | `gm` | General MIDI / GS ("Roland SCC-1") | `gm_device=` |
-| `amiga` | the Amiga version's music (OctaMED modules) | libxmp |
+| `amiga` | the Amiga version's music (OctaMED modules or MP3s) | libxmp / dr_mp3 |
 | `none` | no music | |
 | `game` | as chosen in the game's SETUP | |
 
@@ -113,6 +113,16 @@ song. The game still plays its MT-32 music, but into a player that only notes
 which song it loaded from MUSIC.ML and when it stops; that song's module plays
 and repeats instead. `amiga_separation=` (0-100, default 70) sets the stereo
 width; 100 is hard left/right as on an Amiga.
+
+Recordings of the songs as MP3 work too, such as a soundtrack release
+(`01_Intro.mp3` ... `13_Death.mp3`): a song plays its module when there is
+one and else its MP3, so a folder may hold both. MP3s are recognised by their
+names (`Intro`, `Character Generation`, `In-Game Music #1` ... `#4`,
+`Cyberspace`, `Transformation`, `Combat`, `Inc`, `Turn`, `Win`, `Death`, or the
+module names). A recording holds a song once or twice and then fades out;
+BloodNet Enhanced repeats it at the song's length instead, at the sample where
+the recording matches its own start, so the repeat is seamless and the
+fade-out is not heard.
 
 | MUSIC.ML (ROL-/SCC-/ADL-) | Amiga module |
 |---|---|
@@ -165,6 +175,8 @@ Start is Enter and Back is Esc (`[gamepad]` in the ini file).
 ## Changes
 
 - **0.6.0**: runs on ZWZ.DOS.Enhanced.Core instead of its own emulation layer.
+  The Amiga music can also be MP3 recordings. The emulated Sound Canvas has
+  started before the game, so its first notes are on time.
   The CD image is also found in a folder inside the game folder. AdLib is now the default music. The emulated
   Sound Canvas is band-limited and filtered like the real unit
   (`soundcanvas_filter=`). Gamepad support from the core. `mips=` instead of
