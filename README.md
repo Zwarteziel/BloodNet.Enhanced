@@ -43,7 +43,6 @@ music the game plays. Options are:
 | `gm` | General MIDI / GS ("Roland SCC-1") | `gm_device=` |
 | `amiga` | the Amiga version's music (OctaMED modules or MP3s) | libxmp / dr_mp3 |
 | `none` | no music | |
-| `game` | as chosen in the game's SETUP | |
 
 `mt32_device=emulated` uses Munt with the ROM files of an MT-32 or CM-32L;
 `gm_device=emulated` uses Nuked-SC55 with the ROM files of a Sound Canvas
