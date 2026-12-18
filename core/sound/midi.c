@@ -302,6 +302,14 @@ void synth_render(Synth *s, int32_t *mix, int n, int vol) {
                 short f[2];
                 s->src_pos -= 1.0;
                 sc55_render(f, 1);
+                if (!s->sc55_started) {   /* the filters start where the output is: no thump */
+                    s->sc55_started = 1;
+                    for (int c = 0; c < 2; c++) {
+                        for (int k = 0; k < T; k++) s->hist[c][k] = f[c];
+                        s->lpf_y[c] = s->dc_x[c] = f[c]; s->dc_y[c] = 0;
+                    }
+                    s->hist_n = T;
+                }
                 if (s->hist_n == 512) { for (int c = 0; c < 2; c++) memmove(s->hist[c], s->hist[c] + 512 - T, sizeof(float) * (size_t)T); s->hist_n = T; }
                 s->hist[0][s->hist_n] = f[0]; s->hist[1][s->hist_n] = f[1]; s->hist_n++;
             }
